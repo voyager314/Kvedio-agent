@@ -61,3 +61,12 @@ runtime:
   scene_max_seconds: 90
   # 产物目录；null 表示 ~/.kvedio_agent/workspace。
   workspace_dir: null
+
+# 可选的人脸比对。填写本地模型和单人参考照的绝对路径。
+# 余弦阈值仅为示例，需在使用场景中校准。姓名需与提问一致。
+# faces:
+#   detector: D:/models/yunet.onnx
+#   recognizer: D:/models/sface.onnx
+#   threshold: 0.55
+#   references:
+#     示例姓名: D:/portraits/person.jpg

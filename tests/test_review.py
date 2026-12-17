@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import pytest
 
+from kvedio_agent1.core.config.schema import FaceConfig
 from kvedio_agent1.core.llm import Reply
 from kvedio_agent1.core.media import identify, probe
 from kvedio_agent1.core.storage import Storage
@@ -101,3 +102,36 @@ def test_visual_failure_and_uncertainty(recording, tmp_path, response, status):
     assert review.answer(
         replace(video, fingerprint="changed"), "颜色", plan, [], print
     ).text.startswith("UNKNOWN")
+
+
+@pytest.mark.parametrize(
+    ("scores", "expected"),
+    [([0.8, 0.9], "CONFIRMED"), ([0.7], "POSSIBLE"), ([0.3], "NOT_FOUND"), ([], "UNKNOWN")],
+)
+def test_identity_uses_only_local_reference(recording, tmp_path, monkeypatch, scores, expected):
+    _, video = recording
+    plan = Plan((), "", "identity", person="甲")
+    review = Review(Judge(), None, Workspace(tmp_path))
+    assert review.answer(video, "甲出镜了吗", plan, [], print).text.startswith("UNKNOWN")
+    config = FaceConfig(
+        detector=tmp_path / "det",
+        recognizer=tmp_path / "rec",
+        threshold=0.6,
+        references={"甲": tmp_path / "portrait"},
+    )
+    values = iter(scores)
+
+    class Local:
+        def __init__(self, options, name):
+            assert options == config and name == "甲"
+
+        def score(self, path):
+            assert path.is_file()
+            return next(values, None)
+
+    monkeypatch.setattr("kvedio_agent1.core.supervisor.review.FaceMatcher", Local)
+    result = Review(Judge(), None, Workspace(tmp_path), config).answer(
+        video, "甲出镜了吗", plan, [], print
+    )
+    assert result.text.startswith(expected)
+    assert len(result.citations) == sum(s >= 0.6 for s in scores)

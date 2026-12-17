@@ -29,8 +29,9 @@ class Plan:
 
     steps: tuple[Step, ...]
     note: str
-    mode: str = "unknown"  # speech, visual, mixed, summary or unknown on invalid input
+    mode: str = "unknown"  # speech, visual, mixed, summary, identity or unknown on invalid input
     focus_ms: int | None = None  # explicit playback point in ms, None for global search
+    person: str | None = None  # exact name quoted from question for identity checks
 
 
 def make_plan(
@@ -47,14 +48,19 @@ def make_plan(
     steps = _parse(reply.text, frozenset(tool.name for tool in tools), max_steps)
     spec = json_object(reply.text)
     mode = spec.get("mode")
-    if mode not in ("speech", "visual", "mixed", "summary"):
+    if mode not in ("speech", "visual", "mixed", "summary", "identity"):
         mode = "unknown"
+    person = spec.get("person")
+    if not isinstance(person, str) or not person.strip() or person not in question:
+        person = None
+    if person and mode != "speech":
+        mode = "identity"
     focus = spec.get("focus_ms")
     if type(focus) is not int or focus < 0:
         focus = None
     if not steps:
-        return Plan(_fallback(question, tools), "计划不可用，改用固定检索", mode, focus)
-    return Plan(steps, f"按计划执行 {len(steps)} 步", mode, focus)
+        return Plan(_fallback(question, tools), "计划不可用，改用固定检索", mode, focus, person)
+    return Plan(steps, f"按计划执行 {len(steps)} 步", mode, focus, person)
 
 
 def _parse(text: str, names: frozenset[str], max_steps: int) -> tuple[Step, ...]:
@@ -73,9 +79,7 @@ def _parse(text: str, names: frozenset[str], max_steps: int) -> tuple[Step, ...]
             continue
         if not isinstance(arguments, dict):
             continue
-        steps.append(
-            Step(tool=tool, arguments=arguments, why=str(why)[:120].strip())
-        )
+        steps.append(Step(tool=tool, arguments=arguments, why=str(why)[:120].strip()))
     return tuple(steps)
 
 

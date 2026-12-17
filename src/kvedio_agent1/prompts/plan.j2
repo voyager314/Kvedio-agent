@@ -25,8 +25,11 @@ Arguments:
 
 Reply with one JSON object and nothing else. No prose, no code fence, no comments:
 
-{"mode":"visual", "focus_ms":null, "steps": [{"tool": "<tool name>", "arguments": {}, "why": "<one line>"}]}
+{"mode":"visual", "person":null, "focus_ms":null, "steps": [{"tool": "<tool name>", "arguments": {}, "why": "<one line>"}]}
 
+For a question asking whether a named person appears or who is visible, use
+mode identity and set person to one exact name copied from the question, null if
+unknown or multiple. Never invent a name. Mentions alone use speech and null.
 Set mode to visual for appearance, presence, counting or tracking, speech for words
 or mentions, mixed when both are needed, summary only for broad overviews.
 Set focus_ms to an explicit requested playback time in integer milliseconds or null.

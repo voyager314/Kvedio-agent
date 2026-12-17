@@ -8,12 +8,14 @@ from tempfile import TemporaryDirectory
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...tools import Evidence
+from ..config.schema import FaceConfig
 from ..domain import Citation, VideoRecord, format_moment
 from ..llm import Chat, Message, ModelError, Vision
 from ..media import identify
 from ..media.scenes import save_sample
 from ..prompts import render
 from ..tasks import stop_if
+from ..vision.faces import FaceMatcher
 from ..vision.tracking import Detection, associate
 from ..workspace import Workspace
 from .planner import Plan, json_object
@@ -54,7 +56,14 @@ UNKNOWN = Conclusion("UNKNOWN · 证据不足或复核失败，无法确认。",
 class Review:
     """Bound the cost of original-frame inspection and validate claims before publication."""
 
-    def __init__(self, chat: Chat, vision: Vision | None, workspace: Workspace):
+    def __init__(
+        self,
+        chat: Chat,
+        vision: Vision | None,
+        workspace: Workspace,
+        faces: FaceConfig | None = None,
+    ):
+        self.faces = faces
         self.chat = chat
         self.vision = vision
         self.workspace = workspace
@@ -83,16 +92,43 @@ class Review:
             if plan.mode == "summary":
                 sources.extend(e for e in evidence if e.label == "scene")
             note = ""
-            if plan.mode in ("visual", "mixed"):
-                if not self.vision or not video.media.video_codec:
+            if plan.mode in ("visual", "mixed", "identity"):
+                matcher = None
+                if plan.mode == "identity":
+                    if (
+                        not plan.person
+                        or not self.faces
+                        or plan.person not in self.faces.references
+                    ):
+                        return Conclusion("UNKNOWN · 请指定已配置单人参考照的姓名。", ())
+                    matcher = FaceMatcher(self.faces, plan.person)
+                if not (self.vision or matcher) or not video.media.video_codec:
                     return Conclusion("UNKNOWN · 缺少可用画面或视觉模型。", ())
                 with TemporaryDirectory(dir=self.workspace.scratch_dir(video.id)) as folder:
                     frames, count, clear = self._inspect(
-                        video, question, plan, evidence, Path(folder), report, cancelled
+                        video, question, plan, evidence, Path(folder), report, cancelled, matcher
                     )
                 note = f"\n已抽查 {count} 帧，可能遗漏短暂出现的目标。"
                 if identify(video.path).fingerprint != video.fingerprint:
                     return UNKNOWN
+                if matcher:
+                    frames.sort(key=lambda item: item.start_ms)
+                    if not frames:
+                        if clear and count:
+                            return Conclusion("NOT_FOUND · 抽查中未发现达到阈值的人脸。" + note, ())
+                        return Conclusion("UNKNOWN · 没有可比对的清晰人脸。" + note, ())
+                    status = "CONFIRMED" if len(frames) >= 2 else "POSSIBLE"
+                    citations = tuple(
+                        Citation(e.start_ms, e.end_ms, e.text, "scene") for e in frames
+                    )
+                    moments = "、".join(
+                        f"[{format_moment(e.start_ms)}.{e.start_ms % 1000:03d}]" for e in frames
+                    )
+                    return Conclusion(
+                        f"{status} · {len(frames)} 帧与{plan.person}的参考照相似度达到阈值。"
+                        f"{moments} 仅表示人脸匹配，无法区分本人、照片或屏幕影像。" + note,
+                        citations,
+                    )
                 if not frames and plan.mode == "visual":
                     if not clear or not count:
                         return UNKNOWN
@@ -151,6 +187,7 @@ class Review:
         folder: Path,
         report: Callable[[str], None],
         cancelled: Callable[[], bool] | None,
+        matcher: FaceMatcher | None,
     ) -> tuple[list[Evidence], int, bool]:
         """Inspect coarse candidates then sample around matches or widen a miss.
 
@@ -158,7 +195,7 @@ class Review:
         Report receives progress and cancelled interrupts decoding. Return observations,
         unique frame count and whether every batch was readable.
         """
-        assert video.media and self.vision
+        assert video.media
         duration = video.media.duration_ms
         focus = plan.focus_ms
         if duration <= 0 or (focus is not None and focus >= duration):
@@ -172,6 +209,7 @@ class Review:
         found: list[Evidence] = []
         boxes: dict[int, Detection] = {}
         clear = True
+        comparable = False
         for stage in range(2):
             report("回看候选画面" if not stage else "加密抽帧或扩大搜索范围")
             points = initial
@@ -201,6 +239,22 @@ class Review:
             if not frames:
                 continue
             stop_if(cancelled)
+            if matcher:
+                assert self.faces
+                for stamp, path in frames:
+                    stop_if(cancelled)
+                    score = matcher.score(path)
+                    if score is None:
+                        continue
+                    comparable = True
+                    if score >= self.faces.threshold:
+                        detail = (
+                            f"{plan.person}参考照余弦相似度 {score:.3f}，"
+                            f"阈值 {self.faces.threshold}"
+                        )
+                        found.append(Evidence(stamp, stamp + 1, detail, "frame"))
+                continue
+            assert self.vision
             prompt = render("inspect", question=question)
             digest = hashlib.sha256(
                 str((video.fingerprint, self.vision.model, prompt, [s for s, _ in frames])).encode()
@@ -236,4 +290,4 @@ class Review:
             item, box = found[i], boxes[i]
             detail = f"{item.text} · {box.category} · 候选轨迹 #{track} · 框 {box.box}"
             found[i] = Evidence(item.start_ms, item.end_ms, detail, item.label)
-        return found, len(seen), clear
+        return found, len(seen), clear and (matcher is None or comparable)

@@ -86,6 +86,16 @@ class RuntimeLimits(BaseModel):
     workspace_dir: Path | None = None
 
 
+class FaceConfig(BaseModel):
+    """Local models and trusted single-person portraits for reference matching."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    detector: Path  # local YuNet ONNX file
+    recognizer: Path  # local SFace ONNX file
+    references: dict[str, Path]  # exact person name to a single-face portrait
+    threshold: float = Field(gt=0, le=1)  # minimum accepted cosine similarity
+
+
 class AppConfig(BaseModel):
     """The whole file: one model per role, plus the resource limits.
 
@@ -99,6 +109,7 @@ class AppConfig(BaseModel):
     asr: ModelBinding | None = None
     video: ModelBinding | None = None
     embedding: ModelBinding | None = None
+    faces: FaceConfig | None = None  # absent disables local face matching
     runtime: RuntimeLimits = RuntimeLimits()
 
     def for_role(self, role: Role) -> ModelBinding | None:

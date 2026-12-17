@@ -74,7 +74,7 @@ def _workbench() -> int:
         embedder = _embedder(loaded.config, store.record_usage)
         asr = _asr_stage(loaded.config, store, workspace, store.record_usage)
         vision = _vision_client(loaded.config, store.record_usage)
-        review = Review(chat, vision, workspace) if chat else None
+        review = Review(chat, vision, workspace, loaded.config.faces) if chat else None
         stages = Stages(
             runtime=loaded.config.runtime,
             workspace=workspace,
