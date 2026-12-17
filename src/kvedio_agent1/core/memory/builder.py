@@ -1,7 +1,7 @@
 """Building what a long recording needs before it can be asked about at scale.
 
-Two products, both keyed to the transcript they came from: a coverage map (one line
-per few minutes) and a vector per segment. Both are written incrementally, so an
+Coverage and speech vectors follow the transcript, visual vectors follow the
+completed scene run. All three products are written incrementally so an
 interrupted build resumes at the first missing piece instead of paying the model
 again.
 """
@@ -9,7 +9,7 @@ again.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -69,9 +69,36 @@ class MemoryBuilder:
     def coverage_key(self, transcript_key: str) -> str:
         return _digest(f"{transcript_key}|{self._model}|{self._block_ms}")
 
-    def vector_key(self, transcript_key: str) -> str:
-        model = self._embedder.model if self._embedder is not None else ""
-        return _digest(f"{transcript_key}|{model}")
+    def pending_index(self, video: VideoRecord) -> bool:
+        """Whether this recording has finished scenes missing compatible vectors."""
+        run = self._store.scene_run(video.id)
+        return bool(
+            self._embedder
+            and run
+            and self._store.pending_scenes(video.id, vector_key(run[0], self._embedder))
+        )
+
+    def index_scenes(
+        self, video: VideoRecord, report: Report, *, cancelled: Callable[[], bool] | None = None
+    ) -> int:
+        """Index only missing descriptions in a completed visual run.
+
+        video is read-only, report receives fractions and labels, cancelled stops
+        between batches. Return newly stored vectors, zero when no work is ready.
+        """
+        run = self._store.scene_run(video.id)
+        if not run or not self._embedder:
+            return 0
+        key = vector_key(run[0], self._embedder)
+        pending = self._store.pending_scenes(video.id, key)
+        for done, rows in self._embeddings(pending, cancelled):
+            self._store.save_scene_vectors(key, rows)
+            report(done / len(pending), f"场景向量 {done}/{len(pending)}")
+        return len(pending)
+
+    @property
+    def embedding_enabled(self) -> bool:
+        return self._embedder is not None
 
     def current(self, video: VideoRecord) -> bool:
         """Whether every piece this builder is responsible for is already in place."""
@@ -85,7 +112,7 @@ class MemoryBuilder:
             if self._store.coverage_count(video.id, key) < len(blocks):
                 return False
         if self._embedder is not None:
-            key = self.vector_key(transcript.cache_key)
+            key = vector_key(transcript.cache_key, self._embedder)
             if self._store.vector_count(video.id, key) < len(indexed):
                 return False
         return True
@@ -166,29 +193,37 @@ class MemoryBuilder:
         report: Report,
         cancelled: Callable[[], bool] | None,
     ) -> int:
-        key = self.vector_key(transcript_key)
+        key = vector_key(transcript_key, self._embedder)
         self._store.prune_vectors(video.id, key)
         done = self._store.vectorised_ids(video.id, key)
-        pending = [
-            (segment_id, segment) for segment_id, segment in indexed if segment_id not in done
-        ]
+        pending = [(i, segment.text) for i, segment in indexed if i not in done]
+        starts = {i: segment.start_ms for i, segment in indexed}
+        for count, rows in self._embeddings(pending, cancelled):
+            self._store.save_vectors(video.id, key, [(i, starts[i], blob) for i, blob in rows])
+            report(count / len(pending), f"向量 {count}/{len(pending)} 段")
+        return len(indexed)
+
+    def _embeddings(
+        self, pending: Sequence[tuple[int, str]], cancelled: Callable[[], bool] | None
+    ) -> Iterator[tuple[int, list[tuple[int, bytes]]]]:
+        """Preserve source IDs in each independently committable embedding batch.
+
+        pending contains read-only row IDs and text. cancelled stops between calls.
+        Yield cumulative count and float32 blobs, nothing if embedding is disabled.
+        """
+        if not self._embedder:
+            return
         for offset in range(0, len(pending), self._batch):
             stop_if(cancelled)
             batch = pending[offset : offset + self._batch]
-            vectors = self._embedder.embed([segment.text for _, segment in batch])
-            self._store.save_vectors(
-                video.id,
-                key,
+            vectors = self._embedder.embed([text for _, text in batch])
+            yield (
+                offset + len(batch),
                 [
-                    (segment_id, segment.start_ms, np.asarray(vector, dtype=np.float32).tobytes())
-                    for (segment_id, segment), vector in zip(batch, vectors, strict=True)
+                    (i, np.asarray(vector, dtype=np.float32).tobytes())
+                    for (i, _), vector in zip(batch, vectors, strict=True)
                 ],
             )
-            report(
-                min(1.0, (offset + len(batch)) / max(1, len(pending))),
-                f"向量 {offset + len(batch)}/{len(pending)} 段",
-            )
-        return len(indexed)
 
 
 def plan_blocks(segments: Sequence[Segment], block_ms: int) -> list[_Block]:
@@ -216,6 +251,12 @@ def plan_blocks(segments: Sequence[Segment], block_ms: int) -> list[_Block]:
         else:
             blocks.append(tail)
     return blocks
+
+
+def vector_key(run: str, embedder: Embedder | None) -> str:
+    """Identify vectors by immutable source key and model, empty model if disabled."""
+    model = embedder.model if embedder else ""
+    return _digest(f"{run}|{model}")
 
 
 def _digest(material: str) -> str:

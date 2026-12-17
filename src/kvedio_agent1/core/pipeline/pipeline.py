@@ -183,6 +183,7 @@ class Pipeline:
             "memory": self._memory,
             "vision": self._vision,
             "events": self._events,
+            "scene_index": self._scene_index,
             "answer_preliminary": self._answer_early,
             "answer": self._answer,
         }
@@ -363,6 +364,9 @@ class Pipeline:
         if vision:
             tasks.append(NewTask(id="vision", agent="vision", action="describe", depends_on=tail))
             tail = ("vision",)
+        memory = self._stages.memory
+        if memory and memory.embedding_enabled and (vision or memory.pending_index(video)):
+            tasks.append(NewTask(id="scene_index", agent="memory", action="build", depends_on=tail))
         if self._needs_events(video, after_vision=vision):
             tasks.append(NewTask(id="events", agent="events", action="extract", depends_on=tail))
             tail = ("events",)
@@ -507,6 +511,16 @@ class Pipeline:
         context.report(0.0, "识别场景")
         stats = builder.build(video, context.report, cancelled=lambda: context.cancelled)
         self._log(context, f"场景完成：{stats.described}/{stats.scenes} 个已描述")
+        context.report(1.0)
+
+    def _scene_index(self, context: TaskContext) -> None:
+        """Index completed shots independently of events and single-video answers."""
+        context.check()
+        builder = self._stages.memory
+        if builder:
+            builder.index_scenes(
+                self._video(context), context.report, cancelled=lambda: context.cancelled
+            )
         context.report(1.0)
 
     def _events(self, context: TaskContext) -> None:

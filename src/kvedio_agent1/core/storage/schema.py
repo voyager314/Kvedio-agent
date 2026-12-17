@@ -12,7 +12,7 @@ import sqlite3
 
 from .errors import StorageError
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _INITIAL = """
 CREATE TABLE video (
@@ -224,6 +224,13 @@ _MIGRATIONS: dict[int, str] = {
     7: _USAGE,
     8: _ANSWER_REVISIONS,
     9: _JOB_AGENTS,
+    10: """
+    CREATE TABLE scene_vector (
+        scene_id INTEGER PRIMARY KEY REFERENCES scene(id) ON DELETE CASCADE,
+        cache_key TEXT NOT NULL,
+        vector BLOB NOT NULL
+    );
+    """,
 }
 
 

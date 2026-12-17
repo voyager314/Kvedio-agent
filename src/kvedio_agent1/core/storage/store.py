@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -662,6 +662,72 @@ class Storage:
                     _instant(_now()),
                 ),
             )
+
+    def pending_scenes(self, video_id: int, key: str) -> list[tuple[int, str]]:
+        """Return completed-run scene IDs and descriptions missing a compatible vector.
+
+        video_id identifies the recording, key selects the embedding version.
+        Empty means no indexing work is ready.
+        """
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT s.id, s.description FROM scene s JOIN scene_run r USING(video_id,cache_key)"
+                " LEFT JOIN scene_vector v ON v.scene_id=s.id AND v.cache_key=?"
+                " WHERE s.video_id=? AND v.scene_id IS NULL ORDER BY s.position",
+                (key, video_id),
+            ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def save_scene_vectors(self, key: str, rows: Sequence[tuple[int, bytes]]) -> None:
+        """Commit one batch under the model and run key.
+
+        rows contains scene IDs and packed float32 embeddings, left unchanged.
+        """
+        with self._lock, self._connection:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO scene_vector(cache_key, scene_id, vector) VALUES(?,?,?)",
+                [(key, scene_id, blob) for scene_id, blob in rows],
+            )
+
+    def library_batches(
+        self, video_id: int, kind: str, run: str, key: str | None
+    ) -> Iterator[list[tuple[int, Citation, bytes | None]]]:
+        """Stream evidence from one finished run without holding a lock during ranking.
+
+        video_id identifies the file, kind is scene or transcript, run its source key.
+        key selects compatible embeddings or None for text alone. Each row carries
+        its source ID, citation and optional float32 bytes. Missing runs yield nothing.
+        """
+        if kind == "scene":
+            sql = (
+                "SELECT s.id,s.start_ms,s.end_ms,s.description,v.vector FROM scene s"
+                " JOIN scene_run r USING(video_id,cache_key)"
+                " LEFT JOIN scene_vector v ON v.scene_id=s.id AND v.cache_key=?"
+                " WHERE s.video_id=? AND s.cache_key=? ORDER BY s.position"
+            )
+        else:
+            sql = (
+                "SELECT s.id,s.start_ms,s.end_ms,s.text,v.vector FROM transcript t"
+                " JOIN transcript_segment s ON s.transcript_id=t.id"
+                " LEFT JOIN segment_vector v ON v.video_id=t.video_id AND v.cache_key=?"
+                " AND v.segment_id=s.id WHERE t.video_id=? AND t.cache_key=?"
+                " AND t.completed_at IS NOT NULL ORDER BY s.start_ms"
+            )
+        with self._lock:
+            cursor = self._connection.execute(sql, (key, video_id, run))
+        try:
+            while True:
+                with self._lock:
+                    rows = cursor.fetchmany(512)
+                if not rows:
+                    break
+                yield [
+                    (i, Citation(start, end, text, kind), blob)
+                    for i, start, end, text, blob in rows
+                ]
+        finally:
+            with self._lock:
+                cursor.close()
 
     def scene_positions(self, video_id: int, cache_key: str) -> set[int]:
         """Positions already described under this key, so a rebuild resumes."""

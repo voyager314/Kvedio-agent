@@ -415,8 +415,32 @@ class _SceneWriter:
             0,
             Scene(0, 900, "画面里有人在写代码", "/tmp/0.jpg"),
         )
+        self._store.save_scene_run(video.id, "scene-key", 1)
         report(1.0, "场景")
         return VisionStats(scenes=1, described=1)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_scene_index_is_independent_of_the_answer(
+    store, workspace, answerer, sample_video, failed
+):
+    class Embedder(_Embedder):
+        def embed(self, texts):
+            if failed:
+                raise RuntimeError("offline")
+            return [[1.0] for _ in texts]
+
+    memory = MemoryBuilder(store, None, Embedder())
+    pipeline, _ = build(
+        store, workspace, answerer, memory=memory, vision=_SceneWriter(store), transcribe=None
+    )
+    route = Route("ask_video", ("video",))
+    job = pipeline.run(pipeline.submit(sample_video, "画面里有什么", route))
+    tasks = {task.id: task for task in store.tasks_for_job(job.id)}
+    assert tasks["scene_index"].depends_on == ("vision",)
+    assert tasks["scene_index"].status is (TaskStatus.FAILED if failed else TaskStatus.SUCCEEDED)
+    assert tasks["answer"].status is TaskStatus.SUCCEEDED
+    assert memory.pending_index(store.video(job.video_id)) is failed
 
 
 def test_a_vision_failure_still_answers_from_the_transcript(
