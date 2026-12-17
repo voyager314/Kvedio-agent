@@ -14,6 +14,7 @@ from ..media import identify
 from ..media.scenes import save_sample
 from ..prompts import render
 from ..tasks import stop_if
+from ..vision.tracking import Detection, associate
 from ..workspace import Workspace
 from .planner import Plan, json_object
 from .synthesis import Conclusion
@@ -25,6 +26,7 @@ class Observation(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
     frame: int = Field(ge=0)  # zero-based index within this batch
     text: str = Field(min_length=1, max_length=500)  # one visible fact
+    detection: Detection | None = None  # localized target, absent for context only
     uncertain: bool  # true for ambiguous visual evidence
 
 
@@ -168,6 +170,7 @@ class Review:
             initial = candidates[:4] + [duration * (2 * i + 1) // 8 for i in range(4)]
         seen: set[int] = set()
         found: list[Evidence] = []
+        boxes: dict[int, Detection] = {}
         clear = True
         for stage in range(2):
             report("回看候选画面" if not stage else "加密抽帧或扩大搜索范围")
@@ -214,6 +217,8 @@ class Review:
                 if obs.frame >= len(frames):
                     return [], 0, False
                 stamp = frames[obs.frame][0]
+                if obs.detection:
+                    boxes[len(found)] = obs.detection
                 found.append(
                     Evidence(
                         stamp,
@@ -226,4 +231,9 @@ class Review:
                 tmp = folder / "batch.json"
                 tmp.write_text(batch.model_dump_json(), encoding="utf-8")
                 tmp.replace(cache)
+        tracks = associate([(found[i].start_ms, box) for i, box in boxes.items()])
+        for i, track in zip(boxes, tracks, strict=True):
+            item, box = found[i], boxes[i]
+            detail = f"{item.text} · {box.category} · 候选轨迹 #{track} · 框 {box.box}"
+            found[i] = Evidence(item.start_ms, item.end_ms, detail, item.label)
         return found, len(seen), clear

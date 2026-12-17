@@ -61,12 +61,14 @@ def test_job_and_followup_use_actual_pts_and_share_batches(recording, tmp_path):
     store, video = recording
     chat, vision = Judge(), Reader()
     review = Review(chat, vision, Workspace(tmp_path))
+    vision.result["observations"][0]["detection"] = {"category": "car", "box": [0, 0, 200, 200]}
     job = store.create_job(video.id, "颜色", [])
     answer = Answering(store, EventBus(), chat, "test", review=review).answer(job, lambda *_: None)
     assert answer.text.startswith("CONFIRMED")
     assert "明星" not in answer.text
     assert len(answer.citations) == 1
     assert answer.citations[0].start_ms == vision.batches[0][0] > 501
+    assert "候选轨迹 #1" in answer.citations[0].quote
     assert answer.citations[0].kind == "scene"
     assert Chatting(store, chat, review=review).answer("颜色", video=video).text == answer.text
     assert len(vision.batches) == 2 and len(vision.batches[1]) > 1
