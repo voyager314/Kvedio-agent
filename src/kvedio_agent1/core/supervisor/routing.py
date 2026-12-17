@@ -33,7 +33,7 @@ TEXT_SUFFIXES = frozenset(
     {".txt", ".md", ".markdown", ".json", ".csv", ".tsv", ".log", ".yaml", ".yml"}
 )
 
-_ROUTES = frozenset({"analyze_video", "ask_video", "chat", "text_file"})
+_ROUTES = frozenset({"analyze_video", "ask_video", "chat", "text_file", "search_library"})
 _AGENTS = frozenset({"asr", "video"})
 
 
@@ -47,6 +47,7 @@ class Request:
     transcript_ready: bool = False
     scenes: int = 0
     events: int = 0
+    library_available: bool = False  # True if a registered recording can be searched.
     text_path: Path | None = None  # a referenced text file, already identified as text
 
     @property
@@ -143,7 +144,9 @@ def _structural(request: Request) -> Route | None:
         return Route("text_file", (), "引用了文本文件")
     if request.path is not None:
         return Route("analyze_video", ("asr", "video"), "新引用的视频，建立完整索引")
-    if request.video is None:
+    if request.question.startswith(("素材库搜索", "搜索素材库", "检索素材库")):
+        return Route("search_library", (), "素材库检索")
+    if request.video is None and not request.library_available:
         return Route("chat", (), "没有在屏的视频")
     return None
 
@@ -154,7 +157,7 @@ def _checked(route: Route, request: Request) -> Route:
         return _checked(_fallback(request), request)
     if request.referenced_text is not None and route.kind in ("analyze_video", "ask_video"):
         return Route("text_file", (), route.reason)
-    if route.kind in ("chat", "text_file"):
+    if route.kind in ("chat", "text_file", "search_library"):
         if route.kind == "text_file" and request.referenced_text is None:
             return _checked(Route("chat", (), route.reason), request)
         return Route(route.kind, (), route.reason)

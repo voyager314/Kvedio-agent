@@ -35,11 +35,13 @@ from ...core.domain import (
     VideoRecord,
     format_moment,
 )
+from ...core.memory.library import LibraryMemory
 from ...core.pipeline import Pipeline
 from ...core.storage import Storage
 from ...core.supervisor import Chatting, Request, Route, Router
+from ...core.supervisor.library import LibrarySearch
 from ...core.supervisor.routing import TEXT_SUFFIXES
-from ...core.tasks import EventBus
+from ...core.tasks import Cancellation, Cancelled, EventBus
 from ..submission import USAGE, Command, Reference, parse_submission
 from .format import (
     agent_label,
@@ -59,6 +61,8 @@ HELP = """\
 /help              显示本说明
 /model             列出各角色的模型与端点
 /cancel            取消正在跑的作业，并清空排队
+/search 问题       搜索素材库，可在问题前指定 scene、segment 或 all
+/index-scenes      补建已有场景向量（调用嵌入模型）
 /usage             列出各模型累计调用的用量
 @路径 [问题]       引用视频先分析；带问题时分析完即用它作答
 直接输入问题       视频追问，或交给 supervisor 的普通任务
@@ -171,6 +175,7 @@ class Workbench(App[None]):
         bus: EventBus,
         router: Router | None = None,
         chatting: Chatting | None = None,
+        library: LibrarySearch | None = None,
     ) -> None:
         super().__init__()
         self._config = loaded.config
@@ -182,13 +187,15 @@ class Workbench(App[None]):
         self._events = bus.subscribe()
         self._router = router or Router()
         self._chatting = chatting
+        self._library = library or LibrarySearch(LibraryMemory(store, None), None)
+        self._library_signal: Cancellation | None = None
         self._watched: str | None = None
         self._task_rows: set[str] = set()
         self._latest: JobRecord | None = None
         self._video_id: int | None = None  # the file the panels and questions refer to
         self._running_jobs: set[str] = set()
         self._streamed: list[str] = []  # the answer currently being written
-        self._queue: list[Reference | ChatRequest | FollowUp | str] = []  # waiting
+        self._queue: list[Reference | ChatRequest | FollowUp | Command | str] = []  # waiting
         self._busy = False
         self._shown: dict[str, int] = {}  # job id -> answer revision already in the chat
         self._status_width = 0  # panel width the status rows were packed for
@@ -241,7 +248,7 @@ class Workbench(App[None]):
         else:
             self._enqueue(submission)
 
-    def _enqueue(self, item: Reference | ChatRequest | FollowUp | str) -> None:
+    def _enqueue(self, item: Reference | ChatRequest | FollowUp | Command | str) -> None:
         """Put one request in line; a second job must not re-run the first job's stages."""
         self._queue.append(item)
         if self._busy:
@@ -254,7 +261,9 @@ class Workbench(App[None]):
             return
         item = self._queue.pop(0)
         self._busy = True
-        if isinstance(item, Reference):
+        if isinstance(item, Command):
+            self._start_question(" ".join(item.arguments), command=item)
+        elif isinstance(item, Reference):
             self._start_reference(item)
         elif isinstance(item, FollowUp):
             self._start_question(item.question, asked_of_analysis=True)
@@ -323,20 +332,28 @@ class Workbench(App[None]):
         self._render_evidence()
         self._render_status()
 
-    def _start_question(self, question: str, *, asked_of_analysis: bool = False) -> None:
+    def _start_question(
+        self, question: str, *, asked_of_analysis: bool = False, command: Command | None = None
+    ) -> None:
         """Ask about the video on screen, or hand a text task to the supervisor.
 
         ``asked_of_analysis`` marks the words that came with a reference: the
         analysis has just run, so a question about the video is answered from what
         it stored rather than setting the same branches going again.
         """
-        self._say(f"提问：{question}")
+        self._say(f"/{command.name} {question}" if command else f"提问：{question}")
 
         def work() -> None:
             started = False
             try:
+                if command:
+                    self._run_library(command)
+                    return
                 video = self._video_on_screen()
                 route = self._route(self._request(question, video))
+                if route.kind == "search_library":
+                    self._run_library(Command("search", (question,)))
+                    return
                 if route.kind in ("chat", "text_file"):
                     self._chat_now(question, None, video)
                     return
@@ -355,6 +372,34 @@ class Workbench(App[None]):
                     self.call_from_thread(self._release)
 
         self.run_worker(work, thread=True, group="answer")
+
+    def _run_library(self, command: Command) -> None:
+        """Handle queued searches or explicit backfills without changing video focus."""
+        signal = self._library_signal = Cancellation()
+        try:
+            if command.name == "index-scenes":
+                self._library.index(self._notify, signal)
+                return
+            args = command.arguments
+            source = None
+            if args and args[0] in ("scene", "segment", "all"):
+                source, args = args[0], args[1:]
+            if not args:
+                self._notify("用法：/search [scene|segment|all] 问题")
+                return
+            groups = self._library.search_library(" ".join(args), source, self._notify, signal)
+            for video_id, hits in groups.items():
+                video = self._store.video(video_id)
+                if video:
+                    self._notify(f"#{video_id} · {video.path}")
+                    for hit in hits:
+                        self._notify(f"  [{_span(hit)}] {hit.quote[:600]}")
+        except Cancelled:
+            self._notify("素材库任务已取消。")
+        except Exception:
+            self._notify("素材库任务中断，已保存的索引可复用。")
+        finally:
+            self._library_signal = None
 
     def _start_chat(self, request: ChatRequest) -> None:
         """Answer a text file or a text-only request on a worker thread."""
@@ -380,7 +425,7 @@ class Workbench(App[None]):
     def _request(self, question: str, video: VideoRecord | None) -> Request:
         """Build the router's view of the request from what the store already holds."""
         if video is None:
-            return Request(question)
+            return Request(question, library_available=bool(self._store.videos(limit=1)))
         transcript = self._pipeline.transcript(video)
         return Request(
             question,
@@ -765,6 +810,8 @@ class Workbench(App[None]):
                 self._say(HELP)
             case "model":
                 self._list_models(command.arguments)
+            case "search" | "index-scenes":
+                self._enqueue(command)
             case "cancel":
                 self._cancel()
             case "usage":
@@ -777,6 +824,10 @@ class Workbench(App[None]):
         dropped = len(self._queue)
         self._queue.clear()
         running = self._watched is not None and self._pipeline.cancel(self._watched)
+        signal = self._library_signal
+        if signal:
+            signal.cancel()
+            running = True
         if not running and not dropped:
             self._say("没有正在运行的作业。", style="dim")
             return

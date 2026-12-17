@@ -7,7 +7,7 @@ the other. Reciprocal rank fusion only uses order, which is what both can promis
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Hashable, Sequence
 
 import numpy as np
 
@@ -45,15 +45,17 @@ class VideoMemory:
         keyword = self._keyword(question, limit * 2)
         if self._embedder is None:
             return keyword[:limit]
-        return _fuse(keyword, self._vector(question, limit * 2))[:limit]
+        return fuse(
+            keyword,
+            self._vector(question, limit * 2),
+            identity=lambda item: (item.start_ms, item.end_ms),
+        )[:limit]
 
     def _keyword(self, question: str, limit: int) -> list[Segment]:
         terms = question.split()
         found = self._store.search_segments(self._video.id, terms, limit)
         if not found and len(terms) == 1 and len(question.strip()) > 6:
-            found = self._store.search_segments(
-                self._video.id, _bigrams(question), limit
-            )
+            found = self._store.search_segments(self._video.id, bigrams(question), limit)
         return found
 
     def _vector(self, question: str, limit: int) -> list[Segment]:
@@ -62,29 +64,32 @@ class VideoMemory:
             return []
         query = np.asarray(self._embedder.embed([question])[0], dtype=np.float32)
         matrix = np.vstack([np.frombuffer(blob, dtype=np.float32) for _, blob in rows])
-        if matrix.shape[1] != query.shape[0]:
-            raise ValueError("向量维度与当前嵌入模型不符，请重建记忆")
-        scores = matrix @ query / (
-            np.linalg.norm(matrix, axis=1) * float(np.linalg.norm(query)) + 1e-8
-        )
+        scores = cosine_scores(matrix, query)
         order = np.argsort(-scores)[:limit]
         return [rows[int(index)][0] for index in order]
 
 
-def _fuse(*rankings: Sequence[Segment]) -> list[Segment]:
+def cosine_scores(matrix: np.ndarray, query: np.ndarray) -> np.ndarray:
+    """Score read-only embedding rows against one equal-width query in row order."""
+    if matrix.shape[1] != query.shape[0]:
+        raise ValueError("向量维度与当前嵌入模型不符，请重建记忆")
+    return matrix @ query / (np.linalg.norm(matrix, axis=1) * float(np.linalg.norm(query)) + 1e-8)
+
+
+def fuse[T](*rankings: Sequence[T], identity: Callable[[T], Hashable]) -> list[T]:
     """Merge rankings by reciprocal rank, keeping the first copy of each stretch."""
-    scores: dict[tuple[int, int], float] = {}
-    segments: dict[tuple[int, int], Segment] = {}
+    scores: dict[Hashable, float] = {}
+    segments: dict[Hashable, T] = {}
     for ranking in rankings:
         for rank, segment in enumerate(ranking, start=1):
-            key = (segment.start_ms, segment.end_ms)
+            key = identity(segment)
             scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
             segments.setdefault(key, segment)
     ordered = sorted(scores, key=lambda key: -scores[key])
     return [segments[key] for key in ordered]
 
 
-def _bigrams(text: str) -> list[str]:
+def bigrams(text: str) -> list[str]:
     """Two-character windows, deduplicated: a stand-in for a Chinese tokenizer.
 
     A sentence searched as one substring matches nothing, because the transcript

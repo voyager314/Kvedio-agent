@@ -49,7 +49,7 @@ def make_plan(
 
 
 def _parse(text: str, names: frozenset[str], max_steps: int) -> tuple[Step, ...]:
-    payload = _json_object(text)
+    payload = json_object(text)
     raw = payload.get("steps") if isinstance(payload, dict) else None
     if not isinstance(raw, list):
         return ()
@@ -70,7 +70,7 @@ def _parse(text: str, names: frozenset[str], max_steps: int) -> tuple[Step, ...]
     return tuple(steps)
 
 
-def _json_object(text: str) -> dict[str, Any]:
+def json_object(text: str) -> dict[str, Any]:
     """Read the object out of a reply that may be wrapped in prose or a code fence."""
     start = text.find("{")
     end = text.rfind("}")

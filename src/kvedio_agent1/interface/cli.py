@@ -27,9 +27,11 @@ from ..core.domain import Usage
 from ..core.llm import Chat, Embedder, Transcriber, Vision
 from ..core.media import decoder_version
 from ..core.memory import MemoryBuilder
+from ..core.memory.library import LibraryMemory
 from ..core.pipeline import Pipeline, Stages
 from ..core.storage import Storage, StorageError
 from ..core.supervisor import Answering, Chatting, Router
+from ..core.supervisor.library import LibrarySearch
 from ..core.tasks import EventBus
 from ..core.vision import EventBuilder, VisionBuilder
 from ..core.workspace import Workspace
@@ -90,6 +92,7 @@ def _workbench() -> int:
             bus,
             router,
             chatting,
+            LibrarySearch(LibraryMemory(store, embedder, stages.vision, asr), chat, stages.memory),
         ).run()
     finally:
         store.close()
