@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..media import AUDIO_PROFILE
+
 
 class Workspace:
     """The directory tree under which one run's derived files are kept."""
@@ -31,7 +33,7 @@ class Workspace:
         Existence means the file is complete: extraction writes elsewhere and
         renames when the last sample is out.
         """
-        return self.root / f"video_{video_id}" / "audio.wav"
+        return self.root / f"video_{video_id}" / f"audio-{AUDIO_PROFILE}.wav"
 
     def scratch_dir(self, video_id: int) -> Path:
         """Space for files whose lifetime is one chunk; stages delete what they create."""

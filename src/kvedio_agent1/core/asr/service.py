@@ -16,6 +16,7 @@ from tempfile import NamedTemporaryFile
 
 from ..domain import Chunk, Segment, Transcript, Usage, UsageKind, VideoRecord
 from ..media import AUDIO_PROFILE
+from ..media.probe import TIMELINE_VERSION
 from ..storage import Storage
 from ..tasks import stop_if
 from ..workspace import Workspace
@@ -170,7 +171,7 @@ class AsrStage:
             f"{video.fingerprint}|{self._model}|{self._address}"
             f"|{self._chunk_ms}|{AUDIO_PROFILE}"
         )
-        return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+        return TIMELINE_VERSION + "-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
 def citable_transcript(

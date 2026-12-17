@@ -11,10 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
+from math import ceil, floor
 from pathlib import Path
 
 import av
 import numpy as np
+
+from .probe import playback_origin
 
 SIGNATURE_SIZE = 32
 SAMPLE_MS = 1_000
@@ -60,13 +64,21 @@ def detect_scenes(
         stream = next((item for item in container.streams if item.type == "video"), None)
         if stream is None:
             raise ValueError(f"没有视频轨：{path.name}")
-        duration_ms = _duration_ms(container)
+        start = 0
+        if stream.start_time is not None and stream.time_base:
+            offset = stream.start_time * Fraction(stream.time_base) - playback_origin(container)
+            start = max(0, ceil(offset * 1000))
+        duration_ms = container.duration // 1000 if container.duration else 0
+        if stream.duration and stream.time_base:
+            end = start + ceil(stream.duration * Fraction(stream.time_base) * 1000)
+            duration_ms = min(duration_ms, end) if duration_ms else end
+        if start >= duration_ms:
+            return []
         samples = max(1, duration_ms // sample_ms)
         stride = max(1, samples // 100)
         scenes: list[DetectedScene] = []
         previous: np.ndarray | None = None
-        start = 0
-        moment = 0
+        moment = start
         index = 0
         while moment < duration_ms:
             if check is not None:
@@ -86,7 +98,7 @@ def detect_scenes(
         if progress is not None:
             progress(1.0)
     if not scenes:
-        return _split(0, max(duration_ms, 1), max_ms)
+        return _split(start, duration_ms, max_ms)
     if duration_ms - start < min_ms:
         last = scenes.pop()
         scenes.append(DetectedScene(last.start_ms, duration_ms))
@@ -126,15 +138,6 @@ def grab_frame(
     return True
 
 
-def _duration_ms(container: av.container.InputContainer) -> int:
-    if container.duration:
-        return int(container.duration / 1000)
-    for stream in container.streams:
-        if stream.type == "video" and stream.duration and stream.time_base:
-            return int(stream.duration * stream.time_base * 1000)
-    return 0
-
-
 def _signature_at(
     container: av.container.InputContainer, stream: av.video.stream.VideoStream, moment_ms: int
 ) -> np.ndarray | None:
@@ -147,18 +150,25 @@ def _signature_at(
 def _frame_at(
     container: av.container.InputContainer, stream: av.video.stream.VideoStream, moment_ms: int
 ) -> av.VideoFrame | None:
-    """Decode the first frame at or after a moment, seeking to the keyframe before it."""
+    """Return the first picture at or after a playback time within the video track.
+
+    Seeking moves the open container on the selected video stream. moment_ms
+    counts milliseconds from the shared origin. An unavailable frame yields None.
+    """
     if stream.time_base is None:
         return None
-    offset = int(moment_ms / 1000 / float(stream.time_base))
+    target = playback_origin(container) + Fraction(moment_ms, 1000)
+    ticks = target / Fraction(stream.time_base)
+    if stream.start_time is not None and ticks < stream.start_time:
+        return None
     try:
-        container.seek(max(0, offset), stream=stream, backward=True)
+        container.seek(floor(ticks), stream=stream, backward=True)
     except (av.error.FFmpegError, ValueError):
         return None
     for frame in container.decode(stream):
         if frame.pts is None:
             continue
-        if int(frame.pts * stream.time_base * 1000) >= moment_ms:
+        if frame.pts >= ticks:
             return frame
     return None
 

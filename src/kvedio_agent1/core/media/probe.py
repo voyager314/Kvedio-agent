@@ -6,11 +6,34 @@ probe behaves the same on every machine.
 
 from __future__ import annotations
 
+from fractions import Fraction
 from pathlib import Path
 
 import av
 
 from ..domain import MediaInfo
+
+TIMELINE_VERSION = "pts1"
+
+
+def playback_origin(container: av.container.InputContainer) -> Fraction:
+    """Return the shared playback origin in seconds without advancing the open container.
+
+    Missing container timing falls back to the earliest known audio or video
+    start, or zero when neither track declares a start.
+    """
+    if container.start_time is not None:
+        return Fraction(container.start_time, av.time_base)
+    return min(
+        (
+            stream.start_time * Fraction(stream.time_base)
+            for stream in container.streams
+            if stream.type in {"audio", "video"}
+            and stream.start_time is not None
+            and stream.time_base
+        ),
+        default=Fraction(0),
+    )
 
 
 class ProbeError(Exception):

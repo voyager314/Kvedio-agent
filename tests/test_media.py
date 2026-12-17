@@ -13,6 +13,84 @@ from kvedio_agent1.core.media import (
     needs_level_fix,
     probe,
 )
+from kvedio_agent1.core.media.scenes import detect_scenes, grab_frame
+
+
+@pytest.mark.parametrize("origin_s", [0, 3])
+def test_delayed_audio_and_picture_change_share_playback_time(tmp_path, origin_s):
+    """A tone and a cut at 1.2 seconds stay together even when the audio starts late."""
+    source = tmp_path / "delayed.mp4"
+    with av.open(str(source), "w") as container:
+        video = container.add_stream("libx264", rate=25)
+        video.width = video.height = 64
+        audio = container.add_stream("aac", rate=48_000)
+        audio.layout = "mono"
+        for index in range(75):
+            pixels = np.full((64, 64, 3), 255 if index >= 30 else 0, np.uint8)
+            picture = av.VideoFrame.from_ndarray(pixels, format="rgb24")
+            picture.pts = origin_s * 25 + index
+            container.mux(video.encode(picture))
+        container.mux(video.encode())
+        for index in range(80):
+            n = np.arange(1024) + index * 1024
+            signal = (16_000 * np.sin(n * 0.15) * (n >= 9600)).astype(np.int16)
+            frame = av.AudioFrame.from_ndarray(signal[None, :], format="s16", layout="mono")
+            frame.sample_rate = 48_000
+            frame.pts = (origin_s + 1) * 48_000 + index * 1024
+            container.mux(audio.encode(frame))
+        container.mux(audio.encode())
+
+    with av.open(str(source)) as container:
+        assert container.start_time == origin_s * av.time_base
+    target = tmp_path / "aligned.wav"
+    extract_audio(source, target, expected_ms=3000)
+    with wave.open(str(target)) as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+        onset_ms = np.flatnonzero(np.abs(samples) > 3277)[0] * 1000 / wav.getframerate()
+    scenes = detect_scenes(source, sample_ms=200, min_ms=400)
+    assert scenes[1].start_ms == 1200
+    assert onset_ms == pytest.approx(scenes[1].start_ms, abs=1)
+
+
+def test_picture_track_cannot_be_sampled_before_its_start(tmp_path):
+    source = tmp_path / "late-picture.mov"
+    with av.open(str(source), "w") as container:
+        video = container.add_stream("libx264", rate=25)
+        video.width = video.height = 64
+        audio = container.add_stream("pcm_s16le", rate=16_000)
+        audio.layout = "mono"
+        frame = av.AudioFrame.from_ndarray(np.zeros((1, 32000), np.int16), layout="mono")
+        frame.sample_rate = 16_000
+        frame.pts = 0
+        container.mux(audio.encode(frame))
+        container.mux(audio.encode())
+        for index in range(25):
+            picture = av.VideoFrame.from_ndarray(np.zeros((64, 64, 3), np.uint8), format="rgb24")
+            picture.pts = 25 + index
+            container.mux(video.encode(picture))
+        container.mux(video.encode())
+    assert not grab_frame(source, 500, tmp_path / "early.jpg")
+    assert grab_frame(source, 1000, tmp_path / "first.jpg")
+    assert detect_scenes(source)[0].start_ms == 1000
+
+
+def test_audio_gaps_and_overlaps_keep_later_samples_in_place(tmp_path):
+    source = tmp_path / "gap.mkv"
+    with av.open(str(source), "w") as container:
+        audio = container.add_stream("pcm_s16le", rate=16_000)
+        audio.layout = "mono"
+        for pts, level in [(0, 5000), (3200, 6000), (4000, 7000)]:
+            block = np.full((1, 1600), level, np.int16)
+            frame = av.AudioFrame.from_ndarray(block, layout="mono")
+            frame.sample_rate = 16_000
+            frame.pts = pts
+            container.mux(audio.encode(frame))
+        container.mux(audio.encode())
+    target = tmp_path / "gap.wav"
+    assert extract_audio(source, target, expected_ms=350) == 350
+    with wave.open(str(target)) as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+    np.testing.assert_array_equal(samples, np.repeat([5000, 0, 6000, 7000], [1600] * 3 + [800]))
 
 
 def test_audio_is_extracted_to_a_sixteen_kilohertz_mono_wav(sample_video, tmp_path):

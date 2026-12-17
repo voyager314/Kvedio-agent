@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..domain import Scene, Segment, VideoRecord
 from ..llm import Vision
+from ..media.probe import TIMELINE_VERSION
 from ..media.scenes import MAX_SCENE_MS, DetectedScene, detect_scenes, grab_frame
 from ..prompts import render
 from ..storage import Storage
@@ -62,7 +63,7 @@ class VisionBuilder:
         model = self._vision.model if self._vision is not None else ""
         material = (
             f"{video.fingerprint}|{model}|{self._sample_ms}|{self._min_ms}"
-            f"|{self._max_ms}|{self._threshold}"
+            f"|{self._max_ms}|{self._threshold}|{self._max_scenes}|{TIMELINE_VERSION}"
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
@@ -99,12 +100,17 @@ class VisionBuilder:
         # The picture branch does not wait for transcription: these segments may
         # still be growing while the scenes are described. They are context for
         # the description, not a quotation, so an incomplete set is usable.
-        segments = self._store.transcript_segments(video.id)
+        transcript = self._store.transcript(video.id)
+        segments = (
+            self._store.transcript_segments(video.id)
+            if transcript and transcript.cache_key.startswith(TIMELINE_VERSION + "-")
+            else []
+        )
         for position, scene in enumerate(detected):
             if position in done:
                 continue
             stop_if(cancelled)
-            frame = self._workspace.video_dir(video.id) / "scenes" / f"{position}.jpg"
+            frame = self._workspace.video_dir(video.id) / "scenes" / key / f"{position}.jpg"
             if not frame.exists() and not grab_frame(
                 video.path, (scene.start_ms + scene.end_ms) // 2, frame
             ):
