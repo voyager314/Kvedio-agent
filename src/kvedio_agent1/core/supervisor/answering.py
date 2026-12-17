@@ -38,6 +38,7 @@ from ..memory import VideoMemory
 from ..storage import Storage, StorageError
 from ..tasks import EventBus, stop_if
 from .planner import Plan, make_plan
+from .review import Review
 from .synthesis import Conclusion, write, write_absence
 
 Report = Callable[[float, str | None], None]
@@ -102,6 +103,7 @@ class Answering:
         model: str,
         embedder: Embedder | None = None,
         asr: AsrStage | None = None,
+        review: Review | None = None,
     ) -> None:
         self._store = store
         self._bus = bus
@@ -109,6 +111,7 @@ class Answering:
         self._model = model
         self._embedder = embedder
         self._asr = asr
+        self._review = review
 
     def _transcript(self, video: VideoRecord) -> Transcript | None:
         """The transcript a reader may cite, given the speech role in hand."""
@@ -135,7 +138,7 @@ class Answering:
         if video is None:
             raise StorageError(f"视频不存在：{job.video_id}")
         sources = self._sources(video, job)
-        if not sources.any:
+        if not sources.any and not self._review:
             raise ValueError(_nothing(sources))
         previous = None if preliminary else self._store.answer(job.id)
 
@@ -152,7 +155,14 @@ class Answering:
             self._log(job, "证据范围：" + "；".join(sources.limits))
 
         evidence = self._gather(job, toolbox, plan, report, cancelled)
-        if not evidence:
+        if self._review:
+            if preliminary and plan.mode in ("visual", "mixed") and not sources.scenes:
+                conclusion = Conclusion("UNKNOWN · 等待画面复核。", ())
+            else:
+                conclusion = self._review.answer(video, job.question, plan, evidence,
+                    lambda note: report(0.65, note), cancelled)
+            stop_if(cancelled)
+        elif not evidence:
             report(0.6, "没有检索到可用片段")
             self._log(job, "没有检索到可用片段")
             if previous is not None:

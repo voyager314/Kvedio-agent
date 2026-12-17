@@ -168,23 +168,33 @@ def grab_frame(
     (both in milliseconds). Write target at most width pixels wide. Return
     false without writing if no picture falls within the interval.
     """
+    return save_sample(path, moment_ms, target, width=width, end_ms=end_ms) is not None
+
+
+def save_sample(
+    path: Path, moment_ms: int, target: Path, *, width: int, end_ms: int | None
+) -> int | None:
+    """Save one frame and return its actual playback time.
+
+    Read path from nonnegative moment_ms up to optional exclusive end_ms in milliseconds.
+    Write only target, capped at width positive pixels. None means no frame in range.
+    """
     with av.open(str(path)) as container:
         stream = next((item for item in container.streams if item.type == "video"), None)
         if stream is None:
-            return False
+            return None
         frame = _frame_at(container, stream, moment_ms)
         if frame is None:
-            return False
-        if end_ms is not None:
-            time = frame.pts * Fraction(stream.time_base) - playback_origin(container)
-            if time * 1000 >= end_ms:
-                return False
+            return None
+        stamp = floor((frame.pts * Fraction(stream.time_base) - playback_origin(container)) * 1000)
+        if end_ms is not None and stamp >= end_ms:
+            return None
         image = frame.to_image()
         if image.width > width:
             image = image.resize((width, max(1, round(image.height * width / image.width))))
         target.parent.mkdir(parents=True, exist_ok=True)
         image.save(target, "JPEG", quality=80)
-    return True
+    return stamp
 
 
 def _frame_at(

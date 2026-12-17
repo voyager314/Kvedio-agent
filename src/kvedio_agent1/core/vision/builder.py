@@ -22,7 +22,7 @@ from ..storage import Storage
 from ..tasks import stop_if
 from ..workspace import Workspace
 
-FRAME_POLICY = "keyframes-v1"
+FRAME_POLICY = "keyframes-v2"
 DETECT_SHARE = 0.2  # the sampling pass is the first fifth of the progress bar
 Report = Callable[[float, str | None], None]
 

@@ -3,8 +3,8 @@
 A text-only question, a referenced text file, or a question about material that
 is already analysed does not need a new video pass. This module reads the text
 file, asks the planner which lookups to run over the video on screen, and has the
-conversation model answer from the evidence they return. It never decodes media
-and never starts a stage: delegation is the router's decision, not this module's.
+conversation model answer from the evidence they return.
+Video questions share the original-frame reviewer with analysis jobs.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from ..domain import Transcript, VideoRecord
 from ..llm import Chat, Embedder, Message
 from ..memory import VideoMemory
 from ..storage import Storage
-from .planner import make_plan
+from .planner import Plan, make_plan
+from .review import Review
 
 MAX_TEXT_CHARS = 40_000
 
@@ -41,11 +42,13 @@ class Chatting:
         chat: Chat,
         embedder: Embedder | None = None,
         asr: AsrStage | None = None,
+        review: Review | None = None,
     ) -> None:
         self._store = store
         self._chat = chat
         self._embedder = embedder
         self._asr = asr
+        self._review = review
 
     def _transcript(self, video: VideoRecord) -> Transcript | None:
         """The transcript a reader may cite, given the speech role in hand."""
@@ -61,7 +64,11 @@ class Chatting:
         """Read the material, ask for an answer, and return the trace behind it."""
         text_file = text_path.name if text_path is not None else None
         text = _read_text(text_path) if text_path is not None else ""
-        evidence, notes = self._video_evidence(video, question)
+        evidence, notes, plan = self._video_evidence(video, question)
+        if video and self._review and text_path is None and plan:
+            trace = list(notes)
+            result = self._review.answer(video, question, plan, evidence, trace.append)
+            return ChatReply(result.text, tuple(trace))
         system = prompts.render(
             "chat",
             question=question,
@@ -76,7 +83,7 @@ class Chatting:
 
     def _video_evidence(
         self, video: VideoRecord | None, question: str
-    ) -> tuple[tuple[Evidence, ...], tuple[str, ...]]:
+    ) -> tuple[tuple[Evidence, ...], tuple[str, ...], Plan | None]:
         """Run the planned lookups and return their evidence, with a line per call.
 
         The plan is the model's, not a fixed sweep: which tool to call, in what
@@ -85,10 +92,10 @@ class Chatting:
         typed in the two languages it knows.
         """
         if video is None:
-            return (), ("没有在屏的视频。",)
+            return (), ("没有在屏的视频。",), None
         tools = _available(video, self._store, self._transcript(video))
-        if not tools:
-            return (), ("该视频还没有可用的转录或场景描述。",)
+        if not tools and not self._review:
+            return (), ("该视频还没有可用的转录或场景描述。",), None
         toolbox = ToolBox(
             self._store,
             video,
@@ -103,7 +110,7 @@ class Chatting:
             notes.append(f"{step.why} · {result.note}" if step.why else result.note)
             for item in result.evidence:
                 collected.setdefault((item.start_ms, item.end_ms, item.label), item)
-        return tuple(collected[key] for key in sorted(collected)), tuple(notes)
+        return tuple(collected[key] for key in sorted(collected)), tuple(notes), plan
 
 
 def _available(

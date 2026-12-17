@@ -32,6 +32,7 @@ from ..core.pipeline import Pipeline, Stages
 from ..core.storage import Storage, StorageError
 from ..core.supervisor import Answering, Chatting, Router
 from ..core.supervisor.library import LibrarySearch
+from ..core.supervisor.review import Review
 from ..core.tasks import EventBus
 from ..core.vision import EventBuilder, VisionBuilder
 from ..core.workspace import Workspace
@@ -68,23 +69,27 @@ def _workbench() -> int:
     try:
         store.abandon_interrupted()
         bus = EventBus()
-        workspace = Workspace(
-            loaded.config.runtime.workspace_dir or home_dir() / "workspace"
-        )
+        workspace = Workspace(loaded.config.runtime.workspace_dir or home_dir() / "workspace")
         chat = _chat(loaded.config, store.record_usage)
         embedder = _embedder(loaded.config, store.record_usage)
         asr = _asr_stage(loaded.config, store, workspace, store.record_usage)
+        vision = _vision_client(loaded.config, store.record_usage)
+        review = Review(chat, vision, workspace) if chat else None
         stages = Stages(
             runtime=loaded.config.runtime,
             workspace=workspace,
             asr=asr,
             memory=_memory_stage(loaded.config, store, chat, embedder),
-            vision=_vision_stage(loaded.config, store, workspace, store.record_usage),
+            vision=VisionBuilder(
+                store, vision, workspace, max_ms=loaded.config.runtime.scene_max_seconds * 1000
+            )
+            if vision
+            else None,
             events=_events_stage(loaded.config, store, chat),
-            answering=_answering_stage(loaded.config, store, bus, chat, embedder, asr),
+            answering=_answering_stage(loaded.config, store, bus, chat, embedder, asr, review),
         )
         router = Router(chat)
-        chatting = Chatting(store, chat, embedder, asr) if chat is not None else None
+        chatting = Chatting(store, chat, embedder, asr, review) if chat is not None else None
         Workbench(
             loaded,
             store,
@@ -99,9 +104,7 @@ def _workbench() -> int:
     return 0
 
 
-def _chat(
-    config: AppConfig, usage: Callable[[Usage], None] | None = None
-) -> Chat | None:
+def _chat(config: AppConfig, usage: Callable[[Usage], None] | None = None) -> Chat | None:
     """The conversation client, or ``None`` when the role has no model or no usable key."""
     binding = config.supervisor
     key = resolved_api_key(binding) if binding is not None else None
@@ -116,9 +119,7 @@ def _chat(
     )
 
 
-def _embedder(
-    config: AppConfig, usage: Callable[[Usage], None] | None = None
-) -> Embedder | None:
+def _embedder(config: AppConfig, usage: Callable[[Usage], None] | None = None) -> Embedder | None:
     """The embedding client, or ``None``; without it retrieval stays keyword-only."""
     binding = config.embedding
     key = resolved_api_key(binding) if binding is not None else None
@@ -149,34 +150,22 @@ def _memory_stage(
     )
 
 
-def _vision_stage(
-    config: AppConfig,
-    store: Storage,
-    workspace: Workspace,
-    usage: Callable[[Usage], None] | None = None,
-) -> VisionBuilder | None:
-    """The scene describer, or ``None`` when no vision model can call out."""
+def _vision_client(config: AppConfig, usage: Callable[[Usage], None]) -> Vision | None:
+    """Share the configured endpoint and usage sink across indexing and review."""
     binding = config.video
     key = resolved_api_key(binding) if binding is not None else None
     if binding is None or key is None:
         return None
-    return VisionBuilder(
-        store,
-        Vision(
-            url=binding.url,
-            api_key=key,
-            model=binding.model,
-            timeout=config.runtime.request_timeout_seconds,
-            usage=usage,
-        ),
-        workspace,
-        max_ms=config.runtime.scene_max_seconds * 1000,
+    return Vision(
+        url=binding.url,
+        api_key=key,
+        model=binding.model,
+        timeout=config.runtime.request_timeout_seconds,
+        usage=usage,
     )
 
 
-def _events_stage(
-    config: AppConfig, store: Storage, chat: Chat | None
-) -> EventBuilder | None:
+def _events_stage(config: AppConfig, store: Storage, chat: Chat | None) -> EventBuilder | None:
     """The event extractor, or ``None`` when no conversation model can call out."""
     if chat is None or config.supervisor is None:
         return None
@@ -190,6 +179,7 @@ def _answering_stage(
     chat: Chat | None,
     embedder: Embedder | None,
     asr: AsrStage | None = None,
+    review: Review | None = None,
 ) -> Answering | None:
     """The supervisor, or ``None`` when no conversation model can call out.
 
@@ -200,7 +190,7 @@ def _answering_stage(
     """
     if chat is None or config.supervisor is None:
         return None
-    return Answering(store, bus, chat, config.supervisor.model, embedder, asr)
+    return Answering(store, bus, chat, config.supervisor.model, embedder, asr, review)
 
 
 def _asr_stage(

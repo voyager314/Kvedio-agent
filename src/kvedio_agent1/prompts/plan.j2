@@ -25,7 +25,13 @@ Arguments:
 
 Reply with one JSON object and nothing else. No prose, no code fence, no comments:
 
-{"steps": [{"tool": "<tool name>", "arguments": {}, "why": "<one line>"}]}
+{"mode":"visual", "focus_ms":null, "steps": [{"tool": "<tool name>", "arguments": {}, "why": "<one line>"}]}
+
+Set mode to visual for appearance, presence, counting or tracking, speech for words
+or mentions, mixed when both are needed, summary only for broad overviews.
+Set focus_ms to an explicit requested playback time in integer milliseconds or null.
+For visual searches include scenes when available. Return mode even with zero tools.
+A separate reader rechecks original frames after retrieval.
 
 ## Guidelines
 

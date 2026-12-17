@@ -29,6 +29,8 @@ class Plan:
 
     steps: tuple[Step, ...]
     note: str
+    mode: str = "unknown"  # speech, visual, mixed, summary or unknown on invalid input
+    focus_ms: int | None = None  # explicit playback point in ms, None for global search
 
 
 def make_plan(
@@ -43,9 +45,16 @@ def make_plan(
     message = prompts.render("plan", tools=tools, question=question, max_steps=max_steps)
     reply = chat.complete([Message(role="system", content=message)], json_mode=True)
     steps = _parse(reply.text, frozenset(tool.name for tool in tools), max_steps)
+    spec = json_object(reply.text)
+    mode = spec.get("mode")
+    if mode not in ("speech", "visual", "mixed", "summary"):
+        mode = "unknown"
+    focus = spec.get("focus_ms")
+    if type(focus) is not int or focus < 0:
+        focus = None
     if not steps:
-        return Plan(_fallback(question, tools), "计划不可用，改用固定检索")
-    return Plan(steps, f"按计划执行 {len(steps)} 步")
+        return Plan(_fallback(question, tools), "计划不可用，改用固定检索", mode, focus)
+    return Plan(steps, f"按计划执行 {len(steps)} 步", mode, focus)
 
 
 def _parse(text: str, names: frozenset[str], max_steps: int) -> tuple[Step, ...]:
