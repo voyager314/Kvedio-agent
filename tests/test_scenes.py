@@ -1,8 +1,8 @@
-
 import av
+import numpy as np
 import pytest
 
-from kvedio_agent1.core.media.scenes import detect_scenes, grab_frame
+from kvedio_agent1.core.media.scenes import MAX_KEYFRAMES, _keyframes, detect_scenes, grab_frame
 
 
 def test_a_cut_is_found_where_the_picture_changes(two_shot_video):
@@ -49,6 +49,7 @@ def test_a_file_without_a_picture_track_is_reported(tmp_path):
     with pytest.raises(ValueError, match="视频轨"):
         detect_scenes(audio_only)
 
+
 def test_scene_detection_reports_progress_and_checks_between_samples(two_shot_video):
     progress: list[float] = []
     checks = 0
@@ -85,3 +86,18 @@ def test_a_still_camera_is_sampled_along_its_length(sample_video):
     assert len(scenes) == 4
     assert scenes[0].start_ms == 0
     assert scenes[-1].end_ms >= 900
+
+
+def test_local_changes_and_return_to_original_survive():
+    base = np.zeros((32, 32), dtype=np.float32)
+    edited = base.copy()
+    edited[:4, :4] = 0.5
+    assert _keyframes([(0, base), (1000, edited), (2000, base)]) == (0, 1000, 2000)
+
+
+def test_sustained_motion_keeps_both_ends_within_budget():
+    samples = [(i, np.full((32, 32), i % 2, dtype=np.float32)) for i in range(25)]
+    times = _keyframes(samples)
+    assert len(times) == len(set(times)) == MAX_KEYFRAMES
+    assert times == tuple(sorted(times))
+    assert (times[0], times[-1]) == (0, 24)

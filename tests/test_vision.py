@@ -1,8 +1,13 @@
+import base64
+import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from kvedio_agent1.core.domain import Chunk, MediaInfo, Segment
+from kvedio_agent1.core.llm import Vision
+from kvedio_agent1.core.media.scenes import DetectedScene, grab_frame
 from kvedio_agent1.core.storage import Storage
 from kvedio_agent1.core.vision import VisionBuilder
 from kvedio_agent1.core.workspace import Workspace
@@ -16,9 +21,9 @@ class FakeVision:
     def __init__(self) -> None:
         self.calls = 0
 
-    def describe(self, image: Path, prompt: str) -> str:
+    def describe(self, frames: list[tuple[int, Path]], prompt: str) -> str:
         self.calls += 1
-        assert image.exists()
+        assert len(frames) == 1 and frames[0][1].exists()
         return f"画面 {self.calls}：一块纯色画面"
 
 
@@ -124,15 +129,57 @@ def test_a_new_model_redescribes_the_shots(store, workspace, two_shot_video):
     assert len(store.scenes(video.id)) == 2  # not four
 
 
-def test_scenes_are_folded_to_fit_the_budget(store, workspace, two_shot_video):
+def test_more_than_eighty_scenes_keep_their_boundaries(
+    store, workspace, two_shot_video, monkeypatch
+):
     video = prepare(store, two_shot_video)
     vision = FakeVision()
-    stats = builder(store, workspace, vision, max_scenes=1).build(
-        video, lambda fraction, message: None
+    scenes = [DetectedScene(i, i + 10, (i,)) for i in range(0, 810, 10)]
+    monkeypatch.setattr("kvedio_agent1.core.vision.builder.detect_scenes", lambda *a, **kw: scenes)
+
+    def grab(path, stamp, target, *, end_ms):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch()
+        return True
+
+    monkeypatch.setattr("kvedio_agent1.core.vision.builder.grab_frame", grab)
+    stats = builder(store, workspace, vision).build(video, lambda *_: None)
+    assert stats.scenes == stats.described == vision.calls == 81
+    assert [(s.start_ms, s.end_ms) for s in store.scenes(video.id)] == [
+        (s.start_ms, s.end_ms) for s in scenes
+    ]
+
+
+def test_changes_within_a_scene_share_one_timestamped_request(store, workspace, two_shot_video):
+    video = prepare(store, two_shot_video)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "dark to light"}}]})
+
+    vision = Vision(
+        url="https://example.test/vision",
+        api_key="test",
+        model="mock",
+        timeout=1,
+        transport=httpx.MockTransport(respond),
     )
-    assert stats.scenes == 1
-    scene = store.scenes(video.id)[0]
-    assert (scene.start_ms, scene.end_ms) == (0, 2_000)
+    service = VisionBuilder(store, vision, workspace, sample_ms=250, min_ms=1500)
+    service.build(video, lambda *_: None)
+    service.build(video, lambda *_: None)
+    assert len(requests) == 1
+    prompt, first, dark, second, light = requests[0]["messages"][0]["content"]
+    assert "chronological" in prompt["text"]
+    assert [first["text"], second["text"]] == ["[00:00.500]", "[00:01.500]"]
+    (scene,) = store.scenes(video.id)
+    assert scene.description == "dark to light"
+    directory = Path(scene.frame_path).parent
+    for part, stamp in [(dark, 500), (light, 1500)]:
+        assert part["type"] == "image_url"
+        data = part["image_url"]["url"].split(",")[1]
+        assert base64.b64decode(data) == (directory / f"0-{stamp}.jpg").read_bytes()
+    assert dark != light
 
 
 def test_without_a_vision_model_nothing_is_built(store, workspace, two_shot_video):
@@ -144,3 +191,26 @@ def test_without_a_vision_model_nothing_is_built(store, workspace, two_shot_vide
 
     assert stats.scenes == 0
     assert store.scenes(video.id) == []
+
+
+def test_missing_keyframe_keeps_scene_resumable(store, workspace, two_shot_video, monkeypatch):
+    video = prepare(store, two_shot_video)
+    vision = FakeVision()
+    service = VisionBuilder(store, vision, workspace, sample_ms=250, min_ms=1500)
+    attempts = []
+
+    def intermittent(path, stamp, target, *, end_ms):
+        attempts.append(stamp)
+        if stamp == 1500 and len(attempts) == 2:
+            return False
+        return grab_frame(path, stamp, target, end_ms=end_ms)
+
+    monkeypatch.setattr("kvedio_agent1.core.vision.builder.grab_frame", intermittent)
+    assert service.build(video, lambda *_: None).described == 0
+    assert not service.current(video)
+    assert vision.calls == 0
+    monkeypatch.setattr(vision, "describe", lambda frames, prompt: str(len(frames)))
+    assert service.build(video, lambda *_: None).described == 1
+    assert service.current(video)
+    assert attempts == [500, 1500, 1500]
+    assert store.scenes(video.id)[0].description == "2"

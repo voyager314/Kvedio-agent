@@ -22,7 +22,7 @@ from ..storage import Storage
 from ..tasks import stop_if
 from ..workspace import Workspace
 
-MAX_SCENES = 80  # beyond this the descriptions cost more than they explain
+FRAME_POLICY = "keyframes-v1"
 DETECT_SHARE = 0.2  # the sampling pass is the first fifth of the progress bar
 Report = Callable[[float, str | None], None]
 
@@ -48,7 +48,6 @@ class VisionBuilder:
         min_ms: int = 2_000,
         max_ms: int = MAX_SCENE_MS,
         threshold: float = 0.12,
-        max_scenes: int = MAX_SCENES,
     ) -> None:
         self._store = store
         self._vision = vision
@@ -57,13 +56,12 @@ class VisionBuilder:
         self._min_ms = min_ms
         self._max_ms = max_ms
         self._threshold = threshold
-        self._max_scenes = max(1, max_scenes)
 
     def key(self, video: VideoRecord) -> str:
         model = self._vision.model if self._vision is not None else ""
         material = (
             f"{video.fingerprint}|{model}|{self._sample_ms}|{self._min_ms}"
-            f"|{self._max_ms}|{self._threshold}|{self._max_scenes}|{TIMELINE_VERSION}"
+            f"|{self._max_ms}|{self._threshold}|{FRAME_POLICY}|{TIMELINE_VERSION}"
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
@@ -81,17 +79,14 @@ class VisionBuilder:
         stop_if(cancelled)
         if self._vision is None:
             return VisionStats(scenes=0, described=0)
-        detected = _merge(
-            detect_scenes(
-                video.path,
-                sample_ms=self._sample_ms,
-                min_ms=self._min_ms,
-                max_ms=self._max_ms,
-                threshold=self._threshold,
-                progress=lambda fraction: report(fraction * DETECT_SHARE, "识别场景"),
-                check=lambda: stop_if(cancelled),
-            ),
-            self._max_scenes,
+        detected = detect_scenes(
+            video.path,
+            sample_ms=self._sample_ms,
+            min_ms=self._min_ms,
+            max_ms=self._max_ms,
+            threshold=self._threshold,
+            progress=lambda fraction: report(fraction * DETECT_SHARE, "识别场景"),
+            check=lambda: stop_if(cancelled),
         )
         key = self.key(video)
         self._store.prune_scenes(video.id, key)
@@ -110,13 +105,19 @@ class VisionBuilder:
             if position in done:
                 continue
             stop_if(cancelled)
-            frame = self._workspace.video_dir(video.id) / "scenes" / key / f"{position}.jpg"
-            if not frame.exists() and not grab_frame(
-                video.path, (scene.start_ms + scene.end_ms) // 2, frame
-            ):
+            directory = self._workspace.video_dir(video.id) / "scenes" / key
+            frames: list[tuple[int, Path]] = []
+            stamps = scene.keyframes_ms or (scene.start_ms,)
+            for stamp in stamps:
+                stop_if(cancelled)
+                frame = directory / f"{position}-{stamp}.jpg"
+                if frame.exists() or grab_frame(video.path, stamp, frame, end_ms=scene.end_ms):
+                    frames.append((stamp, frame))
+            if len(frames) != len(stamps):
                 report(_described(position, len(detected)), f"场景 {position + 1}：取帧失败")
                 continue
-            description = self._describe(scene, frame, segments)
+            stop_if(cancelled)
+            description = self._describe(scene, frames, segments)
             self._store.save_scene(
                 video.id,
                 key,
@@ -125,17 +126,24 @@ class VisionBuilder:
                     start_ms=scene.start_ms,
                     end_ms=scene.end_ms,
                     description=description,
-                    frame_path=str(frame),
+                    frame_path=str(frames[0][1]),
                 ),
             )
             described += 1
             report(_described(position, len(detected)), f"场景 {position + 1}/{len(detected)}")
-        self._store.save_scene_run(video.id, key, len(detected))
+        if described == len(detected):
+            self._store.save_scene_run(video.id, key, len(detected))
         return VisionStats(scenes=len(detected), described=described)
 
     def _describe(
-        self, scene: DetectedScene, frame: Path, segments: list[Segment]
+        self, scene: DetectedScene, frames: list[tuple[int, Path]], segments: list[Segment]
     ) -> str:
+        """Describe only visible changes within the supplied scene.
+
+        scene bounds the playback interval. frames pairs chronological playback
+        milliseconds with JPEG paths. segments supplies optional speech context.
+        Inputs stay unchanged. Return the model text or propagate model failure.
+        """
         spoken = [
             segment
             for segment in segments
@@ -147,25 +155,9 @@ class VisionBuilder:
             end_ms=scene.end_ms,
             segments=spoken,
         )
-        return self._vision.describe(frame, prompt)
+        return self._vision.describe(frames, prompt)
 
 
 def _described(position: int, total: int) -> float:
     """Progress after describing one scene, leaving the sampling pass its share."""
     return DETECT_SHARE + (1.0 - DETECT_SHARE) * (position + 1) / total
-
-
-def _merge(scenes: list[DetectedScene], limit: int) -> list[DetectedScene]:
-    """Fold neighbours together until there are at most ``limit`` scenes.
-
-    Called only when a recording is cut into more shots than the budget pays for;
-    the boundaries that survive are the ones a reader would notice anyway.
-    """
-    if len(scenes) <= limit:
-        return scenes
-    group = (len(scenes) + limit - 1) // limit
-    merged: list[DetectedScene] = []
-    for start in range(0, len(scenes), group):
-        batch = scenes[start : start + group]
-        merged.append(DetectedScene(batch[0].start_ms, batch[-1].end_ms))
-    return merged

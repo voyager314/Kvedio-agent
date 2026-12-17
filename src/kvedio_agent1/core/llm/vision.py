@@ -1,4 +1,4 @@
-"""Turning one picture into words with a vision-capable chat endpoint.
+"""Turning timestamped pictures into words with a vision-capable chat endpoint.
 
 The image travels inline as a data URI: a local file has no URL the provider could
 fetch, and uploading it separately would need a second endpoint and a second key.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from ..domain import Usage, UsageKind
+from ..domain import Usage, UsageKind, format_moment
 from . import retry
 from .reply import Reply, parse_reply
 
@@ -50,11 +50,28 @@ class Vision:
         """The model name, part of every key a scene description is stored under."""
         return self._model
 
-    def describe(self, image: Path, prompt: str) -> str:
-        """One description of what the picture shows, as the provider answered it."""
-        encoded = base64.b64encode(image.read_bytes()).decode("ascii")
+    def describe(self, frames: list[tuple[int, Path]], prompt: str) -> str:
+        """Describe a scene in one request with each time beside its image.
+
+        frames is a nonempty chronological list of nonnegative playback
+        milliseconds and JPEG paths. prompt supplies the observation rules.
+        Neither input is changed. Return normalized text or raise on failure.
+        """
+        if not frames:
+            raise ValueError("A scene needs at least one frame")
+        content: list[dict[str, object]] = [{"type": "text", "text": prompt}]
+        for stamp, path in frames:
+            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+            label = f"[{format_moment(stamp)}.{stamp % 1000:03d}]"
+            content.append({"type": "text", "text": label})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                }
+            )
         response = retry.send(
-            lambda: self._post(encoded, prompt),
+            lambda: self._post(content),
             attempts=self._attempts,
             sleep=self._sleep,
         )
@@ -70,7 +87,7 @@ class Vision:
             )
         return " ".join(reply.text.split())
 
-    def _post(self, encoded: str, prompt: str) -> httpx.Response:
+    def _post(self, content: list[dict[str, object]]) -> httpx.Response:
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             return client.post(
                 self._url,
@@ -78,17 +95,6 @@ class Vision:
                 json={
                     "model": self._model,
                     "temperature": 0.2,
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
-                                },
-                            ],
-                        }
-                    ],
+                    "messages": [{"role": "user", "content": content}],
                 },
             )

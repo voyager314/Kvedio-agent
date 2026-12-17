@@ -7,14 +7,13 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Scene:
-    """One shot of the recording and one line about what is visible in it.
+    """Visual observations for one interval of the recording."""
 
-    The description is an observation, not a quote: it says what the picture
-    showed. ``frame_path`` points at the still the description was written from,
-    so a reader can check the claim.
-    """
-
+    # Inclusive playback start in milliseconds, nonnegative.
     start_ms: int
+    # Exclusive playback end in milliseconds, greater than start_ms.
     end_ms: int
+    # Model observations across one or more sampled pictures.
     description: str
+    # Local JPEG path of the first picture supplied to the model.
     frame_path: str
