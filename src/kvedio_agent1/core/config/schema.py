@@ -92,7 +92,9 @@ class FaceConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     detector: Path  # local YuNet ONNX file
     recognizer: Path  # local SFace ONNX file
-    references: dict[str, Path]  # exact person name to a single-face portrait
+    references: dict[str, Path | list[Path]] = Field(default_factory=dict)  # name to portraits
+    persist_index: bool = False  # opt in to encrypted cross-video search on Windows
+    sample_ms: int = Field(default=1000, ge=100, le=10000)  # playback interval in ms
     threshold: float = Field(gt=0, le=1)  # minimum accepted cosine similarity
 
 

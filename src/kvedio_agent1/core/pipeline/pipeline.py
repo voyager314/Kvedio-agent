@@ -50,6 +50,7 @@ from ..tasks import (
     stage_budget,
 )
 from ..vision import EventBuilder, VisionBuilder
+from ..vision.face_index import FaceIndex
 from ..workspace import Workspace
 
 
@@ -81,6 +82,7 @@ class Stages:
     vision: VisionBuilder | None = None
     events: EventBuilder | None = None
     answering: Answering | Answerer | None = None
+    faces: FaceIndex | None = None  # opt-in local face sampling
 
 
 class Pipeline:
@@ -183,6 +185,7 @@ class Pipeline:
             "memory": self._memory,
             "vision": self._vision,
             "events": self._events,
+            "face_index": self._face_index,
             "scene_index": self._scene_index,
             "answer_preliminary": self._answer_early,
             "answer": self._answer,
@@ -250,6 +253,12 @@ class Pipeline:
             source = ("probe",)
         spoken = self._spoken_branch(video, source, tasks) if "asr" in agents else ()
         seen = self._visual_branch(video, source, tasks) if "video" in agents else ()
+        if (
+            self._stages.faces
+            and "video" in agents
+            and (not video.media or video.media.video_codec)
+        ):
+            tasks.append(NewTask(id="face_index",agent="vision",action="index_faces",depends_on=source))
         if analyze_only:
             return tuple(tasks)
         early = (
@@ -512,6 +521,11 @@ class Pipeline:
         stats = builder.build(video, context.report, cancelled=lambda: context.cancelled)
         self._log(context, f"场景完成：{stats.described}/{stats.scenes} 个已描述")
         context.report(1.0)
+
+    def _face_index(self,context:TaskContext) -> None:
+        """Persist anonymous samples independently of speech and remote vision calls."""
+        assert self._stages.faces
+        self._stages.faces.build(self._video(context),context.report,context.check)
 
     def _scene_index(self, context: TaskContext) -> None:
         """Index completed shots independently of events and single-video answers."""

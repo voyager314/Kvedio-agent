@@ -12,7 +12,7 @@ import sqlite3
 
 from .errors import StorageError
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _INITIAL = """
 CREATE TABLE video (
@@ -229,6 +229,16 @@ _MIGRATIONS: dict[int, str] = {
         scene_id INTEGER PRIMARY KEY REFERENCES scene(id) ON DELETE CASCADE,
         cache_key TEXT NOT NULL,
         vector BLOB NOT NULL
+    );
+    """,
+    11: """
+    CREATE TABLE face_block (
+        video_id INTEGER NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+        cache_key TEXT NOT NULL,
+        start_ms INTEGER NOT NULL CHECK (start_ms >= 0),
+        payload BLOB NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        PRIMARY KEY(video_id, start_ms)
     );
     """,
 }

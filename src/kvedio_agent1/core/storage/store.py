@@ -73,6 +73,49 @@ class Storage:
         with self._lock:
             self._connection.close()
 
+    def face_offsets(self, video_id: int, key: str) -> set[int]:
+        """Return completed block starts in ms for this recording and extraction key."""
+        with self._lock:
+            return {
+                row[0]
+                for row in self._connection.execute(
+                    "SELECT start_ms FROM face_block WHERE video_id=? AND cache_key=?",
+                    (video_id, key),
+                )
+            }
+
+    def save_face_block(self, video_id: int, key: str, start_ms: int, payload: bytes) -> None:
+        """Commit one resumable block and retire incompatible samples atomically.
+
+        Read the registered ID, extraction key, nonnegative playback offset in ms
+        and encrypted bytes. An encrypted empty matrix records a completed miss.
+        """
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM face_block WHERE video_id=? AND cache_key<>?", (video_id, key)
+            )
+            self._connection.execute(
+                "INSERT OR REPLACE INTO face_block(video_id,cache_key,start_ms,payload)"
+                " VALUES(?,?,?,?)",
+                (video_id, key, start_ms, payload),
+            )
+
+    def face_block(self, video_id: int, key: str, start_ms: int) -> bytes | None:
+        """Read ciphertext for one registered ID, key and ms offset, or None on a miss."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT payload FROM face_block WHERE video_id=? AND cache_key=? AND start_ms=?",
+                (video_id, key, start_ms),
+            ).fetchone()
+            return row[0] if row else None
+
+    def clear_faces(self, before: int | None = None) -> int:
+        """Delete blocks older than the UTC epoch second, or all on None. Return rows removed."""
+        with self._lock, self._connection:
+            return self._connection.execute(
+                "DELETE FROM face_block WHERE ? IS NULL OR created_at < ?", (before, before)
+            ).rowcount
+
     def register_video(
         self, path: Path, *, size_bytes: int, mtime_ns: int, fingerprint: str
     ) -> VideoRecord:

@@ -68,5 +68,10 @@ runtime:
 #   detector: D:/models/yunet.onnx
 #   recognizer: D:/models/sface.onnx
 #   threshold: 0.55
+#   # 显式启用跨视频索引。仅 Windows 当前用户可解密，匿名索引可先于参考照建立。
+#   # 启动时按 runtime.retention_days 清理过期人脸索引，0 表示不自动过期。
+#   persist_index: false
+#   sample_ms: 1000
+#   # 同一姓名可填写多张单人照路径组成的列表。
 #   references:
 #     示例姓名: D:/portraits/person.jpg
