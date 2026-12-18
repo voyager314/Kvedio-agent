@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from collections.abc import Callable, Sequence
 
 from ..core.asr import AsrStage
@@ -35,6 +36,7 @@ from ..core.supervisor.library import LibrarySearch
 from ..core.supervisor.review import Review
 from ..core.tasks import EventBus
 from ..core.vision import EventBuilder, VisionBuilder
+from ..core.vision.face_index import FaceIndex
 from ..core.workspace import Workspace
 from .tui import Workbench
 from .tui.format import role_label
@@ -68,6 +70,9 @@ def _workbench() -> int:
     store = Storage(database_path())
     try:
         store.abandon_interrupted()
+        days = loaded.config.runtime.retention_days
+        if days:
+            store.clear_faces(before=int(time.time()) - days * 86400)
         bus = EventBus()
         workspace = Workspace(loaded.config.runtime.workspace_dir or home_dir() / "workspace")
         chat = _chat(loaded.config, store.record_usage)
@@ -75,7 +80,12 @@ def _workbench() -> int:
         asr = _asr_stage(loaded.config, store, workspace, store.record_usage)
         vision = _vision_client(loaded.config, store.record_usage)
         review = Review(chat, vision, workspace, loaded.config.faces) if chat else None
+        face_config = loaded.config.faces
+        faces = None
+        if face_config and face_config.persist_index and sys.platform == "win32":
+            faces = FaceIndex(store, face_config)
         stages = Stages(
+            faces=faces,
             runtime=loaded.config.runtime,
             workspace=workspace,
             asr=asr,
@@ -97,7 +107,9 @@ def _workbench() -> int:
             bus,
             router,
             chatting,
-            LibrarySearch(LibraryMemory(store, embedder, stages.vision, asr), chat, stages.memory),
+            LibrarySearch(
+                LibraryMemory(store, embedder, stages.vision, asr), chat, stages.memory, faces
+            ),
         ).run()
     finally:
         store.close()

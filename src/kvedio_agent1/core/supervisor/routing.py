@@ -144,6 +144,10 @@ def _structural(request: Request) -> Route | None:
         return Route("text_file", (), "引用了文本文件")
     if request.path is not None:
         return Route("analyze_video", ("asr", "video"), "新引用的视频，建立完整索引")
+    if any(
+        term in request.question for term in ("哪些视频", "所有视频", "全部视频", "全库", "跨视频")
+    ) and (request.library_available or request.video is not None):
+        return Route("search_library", (), "跨视频检索")
     if request.question.startswith(("素材库搜索", "搜索素材库", "检索素材库")):
         return Route("search_library", (), "素材库检索")
     if request.video is None and not request.library_available:

@@ -62,6 +62,9 @@ HELP = """\
 /model             列出各角色的模型与端点
 /cancel            取消正在跑的作业，并清空排队
 /search 问题       搜索素材库，可在问题前指定 scene、segment 或 all
+/search face 姓名   按参考照检索全库，显示时间和相似度
+/index-faces       补建本地加密人脸索引，可用 /cancel 中断
+/clear-faces 确认  清除全库人脸索引，保留视频与参考照
 /index-scenes      补建已有场景向量（调用嵌入模型）
 /usage             列出各模型累计调用的用量
 @路径 [问题]       引用视频先分析；带问题时分析完即用它作答
@@ -377,15 +380,24 @@ class Workbench(App[None]):
         """Handle queued searches or explicit backfills without changing video focus."""
         signal = self._library_signal = Cancellation()
         try:
+            if command.name == "index-faces":
+                self._library.index_faces(self._notify, signal)
+                return
+            if command.name == "clear-faces":
+                if command.arguments != ("确认",):
+                    self._notify("清除全库人脸索引请输入 /clear-faces 确认")
+                    return
+                self._notify(f"已删除 {self._store.clear_faces()} 个人脸索引块。")
+                return
             if command.name == "index-scenes":
                 self._library.index(self._notify, signal)
                 return
             args = command.arguments
             source = None
-            if args and args[0] in ("scene", "segment", "all"):
+            if args and args[0] in ("scene", "segment", "all", "face"):
                 source, args = args[0], args[1:]
             if not args:
-                self._notify("用法：/search [scene|segment|all] 问题")
+                self._notify("用法：/search [face|scene|segment|all] 问题")
                 return
             groups = self._library.search_library(" ".join(args), source, self._notify, signal)
             for video_id, hits in groups.items():
@@ -810,7 +822,7 @@ class Workbench(App[None]):
                 self._say(HELP)
             case "model":
                 self._list_models(command.arguments)
-            case "search" | "index-scenes":
+            case "search" | "index-scenes" | "index-faces" | "clear-faces":
                 self._enqueue(command)
             case "cancel":
                 self._cancel()
@@ -916,6 +928,12 @@ def _span(citation: Citation) -> str:
         moment = format_moment(citation.start_ms)
     else:
         moment = f"{format_moment(citation.start_ms)}–{format_moment(citation.end_ms)}"
+    if citation.kind == "face":
+        first, last = citation.start_ms, citation.end_ms - 1
+        times = f"{format_moment(first)}.{first % 1000:03d}"
+        if last > first:
+            times += f"–{format_moment(last)}.{last % 1000:03d}"
+        return f"人脸 {times}"
     return f"画面 {moment}" if citation.kind == "scene" else moment
 
 
