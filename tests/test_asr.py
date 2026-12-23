@@ -92,6 +92,15 @@ def test_a_finished_transcript_costs_nothing_on_a_second_run(store, workspace, m
     assert store.transcript(video.id).segment_count == 3
 
 
+def test_changing_slice_policy_invalidates_transcript(store, workspace, make_wav, monkeypatch):
+    video = prepare(store, workspace, make_wav(PATTERN))
+    asr = stage(store, workspace, FakeTranscriber())
+    asr.run(video, lambda fraction, message: None)
+    assert asr.current(video)
+    monkeypatch.setattr("kvedio_agent1.core.asr.service.CHUNK_PROFILE", "other-policy")
+    assert not asr.current(video)
+
+
 def test_a_crashed_run_keeps_the_chunks_it_finished(store, workspace, make_wav):
     video = prepare(store, workspace, make_wav(PATTERN))
     failing = FakeTranscriber(fail_on_call=3)

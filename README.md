@@ -246,7 +246,7 @@ faces:
 | `stage_budget_floor_seconds` | `300` | 单个阶段预算下限，预算按媒体时长推导，不足时取此值 |
 | `stage_budget_scale` | `1.0` | 预算整体倍数；机器慢调大，想更早发现停滞调小 |
 | `stage_budget_ceiling_seconds` | `0` | 所有阶段预算的硬上限，`0` 表示不设 |
-| `asr_chunk_seconds` | `300` | 单次转写请求承载的音频长度 |
+| `asr_chunk_seconds` | `300` | 目标切片秒数。使用本地 Silero VAD 在目标前后 10%（最多各 30 秒）内寻找至少 500 毫秒的停顿，找不到时按目标切割。请给服务商的请求上限留出余量。 |
 | `asr_concurrency` | `1` | 同时发出的转写请求数 |
 | `coverage_block_seconds` | `180` | 覆盖图每块代表的时长 |
 | `scene_max_seconds` | `90` | 固定机位没有剪辑点，超过这个时长的镜头等分后再描述 |

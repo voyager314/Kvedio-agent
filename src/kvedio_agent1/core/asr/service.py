@@ -20,7 +20,7 @@ from ..media.probe import TIMELINE_VERSION
 from ..storage import Storage
 from ..tasks import stop_if
 from ..workspace import Workspace
-from .chunking import plan_chunks, slice_audio
+from .chunking import CHUNK_PROFILE, plan_chunks, slice_audio
 
 TRANSCRIBE_STAGE = "transcribe"
 Transcribe = Callable[[Path], list[Segment]]
@@ -31,7 +31,7 @@ class AsrStage:
     """Produces a video's transcript, reusing whatever a previous run finished.
 
     Cache identity is the video fingerprint plus the model, the address, the
-    chunk length and the audio profile: a change in any of them starts a new
+    chunk length, slicing policy and audio profile. A change starts a new
     transcript instead of mixing segments produced under different conditions. A
     second run over unchanged inputs costs no model call at all, and the store's
     current transcript is only offered to readers when its key still matches.
@@ -94,7 +94,13 @@ class AsrStage:
         audio = self._workspace.audio(video.id)
         if not audio.exists():
             raise FileNotFoundError(f"缺少音轨文件：{audio}")
-        chunks = plan_chunks(audio, self._chunk_ms)
+        existing = self.transcript(video)
+        if existing is not None and existing.ready:
+            report(1.0, "沿用已有转录")
+            return existing.segment_count
+        report(0.0, "检测人声停顿并规划切片")
+        chunks = plan_chunks(audio, self._chunk_ms, cancelled=cancelled)
+        stop_if(cancelled)
         cache_key = self._cache_key(video)
         transcript = self._store.open_transcript(
             video.id, cache_key, self._model, TRANSCRIBE_STAGE
@@ -169,7 +175,7 @@ class AsrStage:
         """
         material = (
             f"{video.fingerprint}|{self._model}|{self._address}"
-            f"|{self._chunk_ms}|{AUDIO_PROFILE}"
+            f"|{self._chunk_ms}|{AUDIO_PROFILE}|{CHUNK_PROFILE}"
         )
         return TIMELINE_VERSION + "-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 

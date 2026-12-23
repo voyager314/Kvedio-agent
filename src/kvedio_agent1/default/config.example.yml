@@ -51,7 +51,7 @@ runtime:
   stage_budget_scale: 1.0
   # 所有阶段预算的硬上限，单位秒；0 表示不设上限。
   stage_budget_ceiling_seconds: 0
-  # 单次转写请求承载的音频长度，单位秒。
+  # 目标切片秒数。为避开人声，切点可前后移动 10%，最多各 30 秒。
   asr_chunk_seconds: 300
   # 同时发出的转写请求数。
   asr_concurrency: 1

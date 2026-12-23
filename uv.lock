@@ -149,6 +149,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "pyyaml" },
+    { name = "silero-vad-lite" },
     { name = "textual" },
 ]
 
@@ -169,6 +170,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.3" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=312" },
     { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "silero-vad-lite", specifier = "==0.4.0" },
     { name = "textual", specifier = ">=8.2.8" },
 ]
 
@@ -712,6 +714,22 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2c/a5/2e136dede2a88aaaf54498bbbdc81bc810f788ef6ef01efb97037d73cd1d/ruff-0.17.5-py3-none-win32.whl", hash = "sha256:e1546609b2ad73f1d6c5c076881b788672b7b3cc3283981182cbdbb6524ed88a", size = 9929908, upload-time = "2026-11-12T17:54:47.067Z" },
     { url = "https://files.pythonhosted.org/packages/ec/8c/e4db9ae1e0ee233c04df007ab6d0d42f799ae9abd95d352b6092ee7bc4bf/ruff-0.17.5-py3-none-win_amd64.whl", hash = "sha256:aa415d57c244299279901d776607fee3df7831c2a7435433fbfacde8632c6550", size = 10275454, upload-time = "2026-11-12T17:54:49.401Z" },
     { url = "https://files.pythonhosted.org/packages/e6/65/a1648bc1550e7683bf7bf1e2ce2485c9f8535cbca6cca9ec7b73cc12fb8e/ruff-0.17.5-py3-none-win_arm64.whl", hash = "sha256:64a6fd668a336df959c522991de33e9e3c8be463afc0c9ac8f029f9d19ef756e", size = 9849020, upload-time = "2026-11-12T17:54:52.055Z" },
+]
+
+[[package]]
+name = "silero-vad-lite"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d4/94/21a3862f85947ef058fb4769eb7528b46b211f1a38b056955032b9e732e3/silero_vad_lite-0.4.0.tar.gz", hash = "sha256:720bcb71974d5bacbddda6b3fc2c26ae49a9af0536b01f0fdf485a512f0d346a", size = 2003288, upload-time = "2026-10-02T15:19:21.332Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8e/b1/8351d24bad35a0bae23a203674fdeb25834c4ca7e6af384dc9cdb9ab215b/silero_vad_lite-0.4.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:2e6e6c0fc0238ff52fce73ac372be21d868634bd0b1688ef3d53e0b4e7b7e96d", size = 30758435, upload-time = "2026-10-02T15:19:00.655Z" },
+    { url = "https://files.pythonhosted.org/packages/04/0a/ff3cfc859e7d91fb362ca07ff0961dfe8b376c8a66a8465f9c28d9c19b19/silero_vad_lite-0.4.0-cp313-cp313-macosx_11_0_x86_64.whl", hash = "sha256:1adabab3a0e4722d6d618a0f32d9aab8c19a7906a18e4e477b1451ae802eaf67", size = 30759055, upload-time = "2026-10-02T15:19:03.71Z" },
+    { url = "https://files.pythonhosted.org/packages/07/ea/f466027231e00c538d37e435aec900f107bdf8d94533b78f9d6848d68c1d/silero_vad_lite-0.4.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2ed6f7e58d8316a3b60b681514139c24588ce5028a9b0903caca12edda2c97db", size = 10130514, upload-time = "2026-10-02T15:19:06.29Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/78/ddd67f0a9873f87eefc0145a5ad2f38caa623cd2aeae4c1b12f47546510a/silero_vad_lite-0.4.0-cp313-cp313-win_amd64.whl", hash = "sha256:8fbd1d2cdef5eac4c91de5d4eb9588c001f2b87dc1813a10ab90a4b20bfaed25", size = 6634768, upload-time = "2026-10-02T15:19:08.668Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/61/ed9bd2496a90f34ad5bfa0bf681d8f51d7169f217ad2d3958ffad824b08a/silero_vad_lite-0.4.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:9ca9eba1e59cdc5cdf2a53b90b1421f83ce8add2bffce0dc42bd574ba9bd1fda", size = 30758434, upload-time = "2026-10-02T15:19:11.396Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/c8/31a69fe0436a3da18d55648853ff6eda678a7f5b0e1b3ff8b88187c941ed/silero_vad_lite-0.4.0-cp314-cp314-macosx_11_0_x86_64.whl", hash = "sha256:f97792f0966e122b2caa08035e8e6df8178017451b5287e74ec02523434a28b3", size = 30759055, upload-time = "2026-10-02T15:19:14.774Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/64/e3f50b58ac9cc3dd6cb8211d2508147d9b104d7ed499332f498fabf4ee28/silero_vad_lite-0.4.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:38b01a2731d6f8bf65f5b7b679b64c7437b305966e28af5bb4ec418cfd34eb74", size = 10130514, upload-time = "2026-10-02T15:19:17.574Z" },
+    { url = "https://files.pythonhosted.org/packages/49/c4/9dbfe1f2674fc66ba9ecd17a20461c3a6103a20aab5594be10258911f4af/silero_vad_lite-0.4.0-cp314-cp314-win_amd64.whl", hash = "sha256:fc00ff2b5af5970da61bf4e8c0f173b62ecbd0370af15de0bd924b77752697e2", size = 6771433, upload-time = "2026-10-02T15:19:19.643Z" },
 ]
 
 [[package]]

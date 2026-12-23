@@ -2,6 +2,7 @@ import wave
 
 import pytest
 
+from kvedio_agent1.core.asr import chunking
 from kvedio_agent1.core.asr.chunking import MIN_TAIL_MS, plan_chunks, slice_audio
 
 RATE = 16_000
@@ -14,13 +15,20 @@ def test_short_audio_is_one_chunk(make_wav):
     assert chunks[0].end_ms == 2_000
 
 
-def test_a_boundary_is_moved_into_the_silence_near_the_target(make_wav):
-    audio = make_wav(
-        [(1_000, 0), (3_000, 8_000), (1_000, 0), (4_000, 8_000), (1_000, 0)]
-    )
+@pytest.mark.parametrize(
+    ("gaps", "expected"),
+    [
+        ([(3_000, 3_500), (4_000, 5_000)], 4_500),
+        ([(1_000, 8_000)], 4_000),
+        ([(6_000, 7_000)], 4_000),
+        ([], 4_000),
+    ],
+)
+def test_boundary_uses_nearest_pause_within_radius(make_wav, monkeypatch, gaps, expected):
+    monkeypatch.setattr(chunking, "pauses", lambda path, cancelled: iter(gaps))
+    audio = make_wav([(9_000, 0)])
     chunks = plan_chunks(audio, chunk_ms=4_000, search_ms=2_000)
-    assert len(chunks) > 1
-    assert 4_000 <= chunks[0].end_ms <= 5_000
+    assert chunks[0].end_ms == expected
 
 
 def test_chunks_cover_the_whole_file_without_gaps(make_wav):
